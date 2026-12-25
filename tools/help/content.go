@@ -56,7 +56,7 @@ var domainOrder = []domain{
 		key:     "repo",
 		topic:   "repository",
 		title:   "Repository",
-		summary: "Search and inspect repositories, browse and write file contents, commits, branches and tags, and read or write commit statuses.",
+		summary: "Search and inspect repositories, browse and write file contents, commits, branches and tags, and read or write commit statuses, and manage SSH deploy keys.",
 		notes: "`get_ci_status` lives here rather than under actions because it answers the cross-cutting question " +
 			"\"is this ref green?\" by merging commit statuses with Actions jobs.\n\n" +
 			"File writing takes **plain text**, never base64: `create_file`, `update_file`, `delete_file` and " +
@@ -69,7 +69,12 @@ var domainOrder = []domain{
 			"Branch protection rules (`list_branch_protections` … `delete_branch_protection`) and `edit_repository` need a token " +
 			"with **repository admin** rights; without it Forgejo answers 403. Rules are addressed by `name`, the branch name or " +
 			"glob pattern they protect. Required checks are matched against the exact contexts CI reports, so read them from " +
-			"`get_ci_status` before writing `status_check_contexts`.\n",
+			"`get_ci_status` before writing `status_check_contexts`.\n\n" +
+			"Deploy keys (`list_deploy_keys`, `get_deploy_key`, `add_deploy_key`, `delete_deploy_key`) all need **repository admin** " +
+			"rights, including the read-only list and get. `add_deploy_key` creates a **read-only** key unless `read_only` is " +
+			"explicitly `false`, and accepts only PUBLIC key text. A write key can push; where a branch protection rule has " +
+			"`push_whitelist_deploy_keys` on, it may push even to a protected branch. A client can hide the write tools " +
+			"(`add_deploy_key`, `delete_deploy_key`) with its own tool filter; this server has no read-only mode.\n",
 	},
 	{
 		key:     "label",
@@ -176,6 +181,10 @@ var domainByTopic = func() map[string]domain {
 		"content":      "repository",
 		"contents":     "repository",
 		"status":       "repository",
+		"deploy_key":   "repository",
+		"deploy_keys":  "repository",
+		"key":          "repository",
+		"keys":         "repository",
 		"protection":   "repository",
 		"protections":  "repository",
 		"settings":     "repository",
@@ -211,7 +220,7 @@ func domainTopics() []string {
 const idConventions = "## ID conventions\n\n" +
 	"- `index` — the per-repository **issue or pull request number**, the one shown in the web UI. Never a database ID.\n" +
 	"- `pull_number` — same value as `index`, used only by `get_ci_status`, which also accepts a `ref`.\n" +
-	"- `id` — a **database ID**, used for labels, milestones and releases. Obtain it from the matching `list_*` tool.\n" +
+	"- `id` — a **database ID**, used for labels, milestones, releases and deploy keys. Obtain it from the matching `list_*` tool.\n" +
 	"- `comment_id`, `release_id`, `attachment_id`, `run_id`, `job_id` — database IDs, likewise returned by a list call.\n" +
 	"- `ref` / `sha` — a branch name, tag or commit SHA.\n\n" +
 	"### The label gotcha\n\n" +
@@ -257,7 +266,12 @@ const workflows = "## Common workflows\n\n" +
 	"1. `get_ci_status` on a recent ref — copy the exact check contexts\n" +
 	"2. `create_branch_protection` with `rule_name`, `status_check_contexts` and, to stop direct pushes, no `enable_push` " +
 	"(it defaults to disabled)\n" +
-	"3. `edit_repository` with `default_branch` so new pull requests target the right branch\n\n"
+	"3. `edit_repository` with `default_branch` so new pull requests target the right branch\n\n" +
+	"### Give a host read access to a private repository\n\n" +
+	"1. On the host, generate a key pair (`ssh-keygen -t ed25519`); the private key never leaves the host\n" +
+	"2. `add_deploy_key` with the contents of the `.pub` file as `key`; leave `read_only` unset so the key cannot push\n" +
+	"3. `list_deploy_keys` — confirm the fingerprint matches `ssh-keygen -lf`\n" +
+	"4. Later, `delete_deploy_key` with the `id` to revoke the access\n\n"
 
 // paginationNotes documents the pagination convention shared by every list
 // tool.
@@ -302,7 +316,11 @@ var toolNotes = map[string]string{
 	"create_branch_protection": "Unset options take Forgejo's defaults, so omitting `enable_push` disables direct pushes. " +
 		"Giving `status_check_contexts` switches on `enable_status_check` unless you set it explicitly.",
 	"edit_branch_protection": "Only the options you pass change. A list option replaces the whole list; pass `[]` to clear it.",
-	"edit_repository":        "Only the options you pass change. Changing `default_branch` only changes which branch new pull requests target.",
+	"add_deploy_key": "Pass the PUBLIC key (the .pub file), one line; a private key is rejected and should be treated as exposed. " +
+		"`read_only` defaults to true; `false` creates a key that can push. Needs repository admin rights.",
+	"delete_deploy_key": "Revokes the host's access to this repository. The key is looked up first, so an unknown `id` is an error and nothing is deleted. " +
+		"A key registered on several repositories stays on the others.",
+	"edit_repository": "Only the options you pass change. Changing `default_branch` only changes which branch new pull requests target.",
 	"get_action_job_logs": "Requires Forgejo v16.0.1 or newer; older servers return 404. " +
 		"`job_id` comes from `list_action_run_jobs` or from a failing check reported by `get_ci_status`.",
 	"list_action_run_jobs": "`run_id` is the database ID from `list_action_runs`, not a run number.",

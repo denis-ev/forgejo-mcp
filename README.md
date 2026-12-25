@@ -51,6 +51,9 @@ Then this tool is made for you!
 - Every write tool accepts `new_branch` to branch off first, so a change can be prepared for a pull request without touching the base branch
 - Together with `create_branch` and `create_pull_request`, the full branch → commit → PR flow now runs through MCP alone
 
+### Deploy Keys
+- List, read, add and delete a repository's SSH deploy keys (`list_deploy_keys`, `get_deploy_key`, `add_deploy_key`, `delete_deploy_key`). All four need repository admin rights. Keys are read-only unless `read_only` is explicitly `false`, only public keys are accepted (a private key is rejected), and key text is never echoed back
+
 ### Branch Protection & Repository Settings
 - List, read, create, edit and delete branch protection rules (`list_branch_protections`, `get_branch_protection`, `create_branch_protection`, `edit_branch_protection`, `delete_branch_protection`): disable direct pushes, require status checks and approvals, push/merge whitelists, signed commits, and `apply_to_admins`
 - Change repository settings such as the default branch, visibility, enabled units and allowed merge styles (`edit_repository`)
@@ -232,6 +235,7 @@ If connecting to a server in single-user mode, you can omit the `headers` field.
 1. **Use environment variables**: Set `FORGEJOMCP_SERVER` and `FORGEJOMCP_TOKEN`, then remove `--server` and `--token` from your configuration
 2. **Limit token permissions**: Only grant necessary permission scopes
 3. **Rotate tokens regularly**: Update access tokens periodically
+4. **Hide write tools you do not need**: this server has no read-only mode, so use your MCP client's tool allow/deny list (for example to hide `add_deploy_key` and `delete_deploy_key` from an agent). That limits what agents see; it is not a security boundary, which is the permissions of the token
 
 ## 📋 Usage Examples
 

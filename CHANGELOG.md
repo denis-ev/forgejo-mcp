@@ -10,6 +10,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 > line from `v0.1.0` onward, targeting current Forgejo (verified against
 > **v16.0.1**). See the "About This Fork" section in the README for details.
 
+## [Unreleased]
+
+### Added
+
+- **Deploy key tools** — `list_deploy_keys`, `get_deploy_key`, `add_deploy_key`
+  and `delete_deploy_key`. Keys are read-only unless `read_only` is explicitly
+  `false`; `add_deploy_key` accepts only single-line public keys of the common
+  SSH types and rejects private keys without echoing any key text, `delete_deploy_key`
+  checks that the key exists first (Forgejo reports success for unknown IDs), and
+  errors for 401/403/404/422 carry an actionable hint. All four need repository
+  admin rights. ([#38](https://github.com/denis-ev/forgejo-mcp/issues/38))
+
 ## [0.11.0] - 2026-11-17
 
 ### Added
