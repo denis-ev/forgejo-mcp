@@ -169,6 +169,18 @@ Labels available for a specific repository
   - `POST /repos/{owner}/{repo}/contents` (multi-file atomic commit)
   - Custom: Not supported by SDK, requires custom HTTP request
 
+### Deploy Keys 🟢
+
+- **List, read, add and delete repository deploy keys**
+  - `GET /repos/{owner}/{repo}/keys`
+  - SDK: `ListDeployKeys(user, repo string, opt ListDeployKeysOptions) ([]*DeployKey, *Response, error)`
+  - `GET /repos/{owner}/{repo}/keys/{id}`
+  - SDK: `GetDeployKey(user, repo string, keyID int64) (*DeployKey, *Response, error)`
+  - `POST /repos/{owner}/{repo}/keys`
+  - SDK: `CreateDeployKey(user, repo string, opt CreateKeyOption) (*DeployKey, *Response, error)`
+  - `DELETE /repos/{owner}/{repo}/keys/{id}`
+  - SDK: `DeleteDeployKey(owner, repo string, keyID int64) (*Response, error)`
+
 ### Forgejo Actions (CI/CD) 🟡
 
 - **List Action execution tasks**

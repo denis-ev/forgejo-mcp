@@ -35,6 +35,8 @@ func registerSample(t *testing.T) {
 	tools.Register(s, &label.ListRepoLabelsImpl{})
 	tools.Register(s, &pullreq.MergePullRequestImpl{})
 	tools.Register(s, &repo.GetCIStatusImpl{})
+	tools.Register(s, &repo.AddDeployKeyImpl{})
+	tools.Register(s, &repo.DeleteDeployKeyImpl{})
 	tools.Register(s, &action.GetActionJobLogsImpl{})
 	tools.Register(s, &action.ListActionRunJobsImpl{})
 }
@@ -268,4 +270,25 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+func TestDeployKeyHelp(t *testing.T) {
+	registerSample(t)
+
+	for _, topic := range []string{"deploy_keys", "deploy_key", "keys"} {
+		got := Render(topic)
+		if !strings.Contains(got, "# Repository") || !strings.Contains(got, "add_deploy_key") {
+			t.Errorf("topic %q does not resolve to the repository domain", topic)
+		}
+	}
+
+	got := Render("add_deploy_key")
+	for _, want := range []string{"PUBLIC", "read_only", "can push"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("add_deploy_key help is missing %q:\n%s", want, got)
+		}
+	}
+	if got := Render("repository"); !strings.Contains(got, "defaults to true") && !strings.Contains(got, "read-only") {
+		t.Error("repository notes do not state the read-only default")
+	}
 }

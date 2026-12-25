@@ -152,6 +152,29 @@ func enrichUnknownFieldError(tool string, err error) error {
 	return fmt.Errorf("%s", b.String())
 }
 
+// withholdArgumentValues lists tools whose argument values are secrets. A
+// schema type error for them (for example a private key passed as an array of
+// lines) would echo the value back in the message, so it is replaced with a
+// fixed text.
+var withholdArgumentValues = map[string]bool{"add_deploy_key": true}
+
+// withholdValuesError replaces a schema validation error that may quote an
+// argument value. Unknown-field and missing-field errors name only keys, so
+// they pass through for the usual enrichment. It returns err unchanged for
+// tools not in withholdArgumentValues.
+func withholdValuesError(tool string, err error) error {
+	if err == nil || !withholdArgumentValues[tool] {
+		return err
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, `validating "arguments"`) ||
+		strings.Contains(msg, "unexpected additional properties") ||
+		strings.Contains(msg, "missing properties") {
+		return err
+	}
+	return fmt.Errorf("invalid argument type for %s (values withheld); expected strings owner, repo, title, key and optional boolean read_only", tool)
+}
+
 // suggestField picks the most plausible replacement for a rejected field name.
 // An explicit alias wins over a fuzzy match; fuzzy matches are only accepted
 // when they are close enough to be worth printing.
@@ -235,7 +258,7 @@ func ValidationErrorMiddleware() mcp.Middleware {
 			}
 
 			if err != nil {
-				return res, enrichUnknownFieldError(params.Name, err)
+				return res, enrichUnknownFieldError(params.Name, withholdValuesError(params.Name, err))
 			}
 
 			result, ok := res.(*mcp.CallToolResult)
@@ -246,7 +269,7 @@ func ValidationErrorMiddleware() mcp.Middleware {
 			if inner == nil {
 				return res, err
 			}
-			if enriched := enrichUnknownFieldError(params.Name, inner); enriched != inner {
+			if enriched := enrichUnknownFieldError(params.Name, withholdValuesError(params.Name, inner)); enriched != inner {
 				result.Content = []mcp.Content{&mcp.TextContent{Text: enriched.Error()}}
 			}
 			return res, err
