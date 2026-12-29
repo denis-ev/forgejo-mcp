@@ -56,7 +56,7 @@ var domainOrder = []domain{
 		key:     "repo",
 		topic:   "repository",
 		title:   "Repository",
-		summary: "Search and inspect repositories, browse and write file contents, commits, branches and tags, and read or write commit statuses, and manage SSH deploy keys.",
+		summary: "Search and inspect repositories, browse and write file contents, commits, branches and tags, and read or write commit statuses, manage SSH deploy keys, create repositories and manage collaborators.",
 		notes: "`get_ci_status` lives here rather than under actions because it answers the cross-cutting question " +
 			"\"is this ref green?\" by merging commit statuses with Actions jobs.\n\n" +
 			"File writing takes **plain text**, never base64: `create_file`, `update_file`, `delete_file` and " +
@@ -74,7 +74,13 @@ var domainOrder = []domain{
 			"rights, including the read-only list and get. `add_deploy_key` creates a **read-only** key unless `read_only` is " +
 			"explicitly `false`, and accepts only PUBLIC key text. A write key can push; where a branch protection rule has " +
 			"`push_whitelist_deploy_keys` on, it may push even to a protected branch. A client can hide the write tools " +
-			"(`add_deploy_key`, `delete_deploy_key`) with its own tool filter; this server has no read-only mode.\n",
+			"(`add_deploy_key`, `delete_deploy_key`) with its own tool filter; this server has no read-only mode.\n\n" +
+			"`create_repository` creates in the token's own account, or in an organization given as `owner`; it cannot create under " +
+			"another user. Repositories are **private** unless `private` is explicitly `false`.\n\n" +
+			"Collaborators are users added directly to a repository. `add_collaborator` and `remove_collaborator` need " +
+			"**repository admin** rights. `get_collaborator_permission` reports the **effective** access, which can also come from " +
+			"a team, ownership, site admin rights or public visibility.\n\n" +
+			"Repository deletion is off by default: `delete_repository` exists only when the server operator enables it.\n",
 	},
 	{
 		key:     "label",
@@ -146,49 +152,52 @@ var domainByTopic = func() map[string]domain {
 	}
 
 	aliases := map[string]string{
-		"issue":        "issues",
-		"pull_request": "pull_requests",
-		"pullrequest":  "pull_requests",
-		"pullrequests": "pull_requests",
-		"pr":           "pull_requests",
-		"prs":          "pull_requests",
-		"review":       "pull_requests",
-		"reviews":      "pull_requests",
-		"repo":         "repository",
-		"repositories": "repository",
-		"label":        "labels",
-		"milestone":    "milestones",
-		"release":      "releases",
-		"action":       "actions",
-		"ci":           "actions",
-		"cd":           "actions",
-		"workflow":     "actions",
-		"workflows":    "actions",
-		"comment":      "issues",
-		"comments":     "issues",
-		"attachment":   "issues",
-		"attachments":  "issues",
-		"dependency":   "issues",
-		"dependencies": "issues",
-		"branch":       "repository",
-		"branches":     "repository",
-		"tag":          "repository",
-		"tags":         "repository",
-		"commit":       "repository",
-		"commits":      "repository",
-		"file":         "repository",
-		"files":        "repository",
-		"content":      "repository",
-		"contents":     "repository",
-		"status":       "repository",
-		"deploy_key":   "repository",
-		"deploy_keys":  "repository",
-		"key":          "repository",
-		"keys":         "repository",
-		"protection":   "repository",
-		"protections":  "repository",
-		"settings":     "repository",
-		"merge":        "pull_requests",
+		"issue":         "issues",
+		"pull_request":  "pull_requests",
+		"pullrequest":   "pull_requests",
+		"pullrequests":  "pull_requests",
+		"pr":            "pull_requests",
+		"prs":           "pull_requests",
+		"review":        "pull_requests",
+		"reviews":       "pull_requests",
+		"repo":          "repository",
+		"repositories":  "repository",
+		"label":         "labels",
+		"milestone":     "milestones",
+		"release":       "releases",
+		"action":        "actions",
+		"ci":            "actions",
+		"cd":            "actions",
+		"workflow":      "actions",
+		"workflows":     "actions",
+		"comment":       "issues",
+		"comments":      "issues",
+		"attachment":    "issues",
+		"attachments":   "issues",
+		"dependency":    "issues",
+		"dependencies":  "issues",
+		"branch":        "repository",
+		"branches":      "repository",
+		"tag":           "repository",
+		"tags":          "repository",
+		"commit":        "repository",
+		"commits":       "repository",
+		"file":          "repository",
+		"files":         "repository",
+		"content":       "repository",
+		"contents":      "repository",
+		"status":        "repository",
+		"deploy_key":    "repository",
+		"deploy_keys":   "repository",
+		"key":           "repository",
+		"keys":          "repository",
+		"protection":    "repository",
+		"protections":   "repository",
+		"settings":      "repository",
+		"collaborator":  "repository",
+		"collaborators": "repository",
+		"access":        "repository",
+		"merge":         "pull_requests",
 	}
 	for alias, target := range aliases {
 		if d, ok := out[target]; ok {
@@ -271,7 +280,12 @@ const workflows = "## Common workflows\n\n" +
 	"1. On the host, generate a key pair (`ssh-keygen -t ed25519`); the private key never leaves the host\n" +
 	"2. `add_deploy_key` with the contents of the `.pub` file as `key`; leave `read_only` unset so the key cannot push\n" +
 	"3. `list_deploy_keys` — confirm the fingerprint matches `ssh-keygen -lf`\n" +
-	"4. Later, `delete_deploy_key` with the `id` to revoke the access\n\n"
+	"4. Later, `delete_deploy_key` with the `id` to revoke the access\n\n" +
+	"### Create a repo and give a user access\n\n" +
+	"1. `create_repository` with `name` — private unless you say otherwise; the result shows the full name and clone URLs\n" +
+	"2. `add_collaborator` with `collaborator` and `permission` (`write` to push; `admin` only when really needed)\n" +
+	"3. `get_collaborator_permission` — confirm the access\n" +
+	"4. Later, `remove_collaborator` to revoke it\n\n"
 
 // paginationNotes documents the pagination convention shared by every list
 // tool.
@@ -299,7 +313,9 @@ const knownGaps = "## Known gaps\n\n" +
 	"- Uploading new issue or release attachments (listing, renaming and deleting work)\n" +
 	"- Deleting branches\n" +
 	"- Dispatching, re-running or cancelling Actions runs\n" +
-	"- Repository creation, forking, renaming and transfer; webhooks, collaborators and topics\n\n"
+	"- Repository forking, renaming and transfer; webhooks and topics\n" +
+	"- Repository deletion is off by default. If `delete_repository` is not listed, the server operator has not enabled it; " +
+	"do not look for another way\n\n"
 
 // toolNotes holds per-tool warnings that belong in help rather than in the
 // tool description itself, either because they reference another tool or
@@ -320,6 +336,18 @@ var toolNotes = map[string]string{
 		"`read_only` defaults to true; `false` creates a key that can push. Needs repository admin rights.",
 	"delete_deploy_key": "Revokes the host's access to this repository. The key is looked up first, so an unknown `id` is an error and nothing is deleted. " +
 		"A key registered on several repositories stays on the others.",
+	"create_repository": "Creates in the token's own account unless `owner` names an organization. Private unless `private` is `false`. " +
+		"Leave `auto_init` off when you will push existing code; `gitignores`, `license` and `readme` are template names and need it on. " +
+		"If the outcome is unclear, check with `get_repository` before trying again.",
+	"add_collaborator": "`permission` is required: `read`, `write` or `admin`. Also changes the access of an existing collaborator. " +
+		"`admin` can change settings, collaborators and branch protection rules.",
+	"remove_collaborator": "Removes only the direct grant. Access through a team or a public repository stays and is reported.",
+	"get_collaborator_permission": "The access shown is the effective one from any source, not the collaborator setting itself. " +
+		"Other users' access is visible to repository admins only.",
+	"list_collaborators": "Lists direct collaborators only, without access levels; the owner and team members are not included.",
+	"delete_repository": "Permanent: Forgejo cannot restore a deleted repository. A dry run unless `dry_run` is `false`. " +
+		"Before a real run, take a mirror clone of the repository and its wiki, copy LFS objects and release files, and confirm a " +
+		"current instance backup; a clone does not contain issues, pull requests or comments.",
 	"edit_repository": "Only the options you pass change. Changing `default_branch` only changes which branch new pull requests target.",
 	"get_action_job_logs": "Requires Forgejo v16.0.1 or newer; older servers return 404. " +
 		"`job_id` comes from `list_action_run_jobs` or from a failing check reported by `get_ci_status`.",

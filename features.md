@@ -181,6 +181,28 @@ Labels available for a specific repository
   - `DELETE /repos/{owner}/{repo}/keys/{id}`
   - SDK: `DeleteDeployKey(owner, repo string, keyID int64) (*Response, error)`
 
+### Repository Creation, Collaborators and Deletion 🟢
+
+- **Create a repository in the own account or an organization**
+  - `POST /user/repos`
+  - SDK: `CreateRepo(opt CreateRepoOption) (*Repository, *Response, error)`
+  - `POST /org/{org}/repos`
+  - SDK: `CreateOrgRepo(org string, opt CreateRepoOption) (*Repository, *Response, error)`
+- **List, check, add and remove collaborators**
+  - `GET /repos/{owner}/{repo}/collaborators`
+  - SDK: `ListCollaborators(user, repo string, opt ListCollaboratorsOptions) ([]*User, *Response, error)`
+  - `GET /repos/{owner}/{repo}/collaborators/{collaborator}`
+  - SDK: `IsCollaborator(user, repo, collaborator string) (bool, *Response, error)`
+  - `GET /repos/{owner}/{repo}/collaborators/{collaborator}/permission`
+  - SDK: `CollaboratorPermission(user, repo, collaborator string) (*CollaboratorPermissionResult, *Response, error)`
+  - `PUT /repos/{owner}/{repo}/collaborators/{collaborator}`
+  - SDK: `AddCollaborator(user, repo, collaborator string, opt AddCollaboratorOption) (*Response, error)`
+  - `DELETE /repos/{owner}/{repo}/collaborators/{collaborator}`
+  - SDK: `DeleteCollaborator(user, repo, collaborator string) (*Response, error)`
+- **Delete a repository** (off by default, only served with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`)
+  - `DELETE /repos/{owner}/{repo}`
+  - SDK: `DeleteRepo(owner, repo string) (*Response, error)`
+
 ### Forgejo Actions (CI/CD) 🟡
 
 - **List Action execution tasks**

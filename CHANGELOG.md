@@ -10,6 +10,25 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 > line from `v0.1.0` onward, targeting current Forgejo (verified against
 > **v16.0.1**). See the "About This Fork" section in the README for details.
 
+## [Unreleased]
+
+### Added
+
+- **`create_repository`** tool — create a repository in the token's own account
+  or in an organization. Private unless `private` is explicitly `false`; the
+  result is read back and a mismatch is an error that says the repository
+  exists. ([#21](https://github.com/denis-ev/forgejo-mcp/issues/21))
+- **Collaborator tools** — `list_collaborators`, `get_collaborator_permission`,
+  `add_collaborator` and `remove_collaborator`. The permission is always
+  explicit (Forgejo would otherwise grant write), changes are verified
+  afterwards, and a renamed repository is an error instead of a silent no-op.
+  ([#22](https://github.com/denis-ev/forgejo-mcp/issues/22))
+- **`delete_repository`** tool, **off by default** — neither listed nor callable
+  unless the server process runs with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`. When
+  enabled it is a dry run unless `dry_run` is `false`, needs the exact full name
+  as confirmation, refuses repositories with open issues or pull requests by
+  default, and logs every attempt to stderr.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

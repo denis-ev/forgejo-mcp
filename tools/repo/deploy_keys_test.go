@@ -37,7 +37,7 @@ func newKeyServer(t *testing.T, fn func(r keyReq, w http.ResponseWriter)) *keySe
 			return
 		}
 		kr := keyReq{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery}
-		if r.Method == "POST" {
+		if r.Method == "POST" || r.Method == "PUT" {
 			json.NewDecoder(r.Body).Decode(&kr.body)
 		}
 		ks.mu.Lock()

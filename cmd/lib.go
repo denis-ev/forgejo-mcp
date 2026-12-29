@@ -7,6 +7,8 @@
 package cmd
 
 import (
+	"os"
+
 	"github.com/raohwork/forgejo-mcp/tools"
 	"github.com/raohwork/forgejo-mcp/tools/action"
 	"github.com/raohwork/forgejo-mcp/tools/help"
@@ -21,6 +23,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// destructiveEnabled reports whether the operator allowed the tools that
+// destroy a whole repository. Only the exact value 1 counts. It is read from
+// the environment directly, not through viper, so that neither a command line
+// flag nor a config file can switch it on.
+func destructiveEnabled() bool {
+	return os.Getenv("FORGEJOMCP_ENABLE_DESTRUCTIVE") == "1"
+}
 
 func registerCommands(s *mcp.Server, cl *tools.Client) {
 	// Help tool. Registered first so it is the first thing a client sees in
@@ -105,6 +115,16 @@ func registerCommands(s *mcp.Server, cl *tools.Client) {
 	tools.Register(s, &repo.ListOrgRepositoriesImpl{Client: cl})
 	tools.Register(s, &repo.GetRepositoryImpl{Client: cl})
 	tools.Register(s, &repo.EditRepositoryImpl{Client: cl})
+	tools.Register(s, &repo.CreateRepositoryImpl{Client: cl})
+	tools.Register(s, &repo.ListCollaboratorsImpl{Client: cl})
+	tools.Register(s, &repo.GetCollaboratorPermissionImpl{Client: cl})
+	tools.Register(s, &repo.AddCollaboratorImpl{Client: cl})
+	tools.Register(s, &repo.RemoveCollaboratorImpl{Client: cl})
+	// Off by default: unless the operator enables it, the tool is neither
+	// listed nor callable.
+	if destructiveEnabled() {
+		tools.Register(s, &repo.DeleteRepositoryImpl{Client: cl, Enabled: true})
+	}
 	tools.Register(s, &repo.GetFileContentsImpl{Client: cl})
 	tools.Register(s, &repo.CreateFileImpl{Client: cl})
 	tools.Register(s, &repo.UpdateFileImpl{Client: cl})
