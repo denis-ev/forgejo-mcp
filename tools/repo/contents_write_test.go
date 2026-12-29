@@ -429,3 +429,26 @@ func TestGetFileContents_ReportsFullSHA(t *testing.T) {
 		t.Errorf("expected the full blob sha in the output, got: %q", textOf(t, res))
 	}
 }
+
+// The caller sees the advice, not a refusal by the request guard.
+func TestFileToolsOnOldServerAskForBranch(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests++ }))
+	defer server.Close()
+	cl, err := tools.NewClient(server.URL, "tok", "1.11.8", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, _, create := CreateFileImpl{Client: cl}.Handler()(ctx, nil, CreateFileParams{Owner: "o", Repo: "r", Path: "a", Content: "x", Message: "m"})
+	_, _, update := UpdateFileImpl{Client: cl}.Handler()(ctx, nil, UpdateFileParams{Owner: "o", Repo: "r", Path: "a", Content: "x", SHA: "s", Message: "m"})
+	_, _, del := DeleteFileImpl{Client: cl}.Handler()(ctx, nil, DeleteFileParams{Owner: "o", Repo: "r", Path: "a", SHA: "s", Message: "m"})
+	for name, err := range map[string]error{"create": create, "update": update, "delete": del} {
+		if err == nil || !strings.Contains(err.Error(), "server too old: pass an explicit branch or upgrade") || strings.Contains(err.Error(), "refused") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("%d requests were sent", requests)
+	}
+}

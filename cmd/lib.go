@@ -105,6 +105,16 @@ func registerCommands(s *mcp.Server, cl *tools.Client) {
 	tools.Register(s, &repo.ListOrgRepositoriesImpl{Client: cl})
 	tools.Register(s, &repo.GetRepositoryImpl{Client: cl})
 	tools.Register(s, &repo.EditRepositoryImpl{Client: cl})
+	tools.Register(s, &repo.CreateRepositoryImpl{Client: cl})
+	tools.Register(s, &repo.ListCollaboratorsImpl{Client: cl})
+	tools.Register(s, &repo.GetCollaboratorPermissionImpl{Client: cl})
+	tools.Register(s, &repo.AddCollaboratorImpl{Client: cl})
+	tools.Register(s, &repo.RemoveCollaboratorImpl{Client: cl})
+	// Off by default: unless the operator enables it, the tool is neither
+	// listed nor callable.
+	if tools.DestructiveEnabled() {
+		tools.Register(s, &repo.DeleteRepositoryImpl{Client: cl})
+	}
 	tools.Register(s, &repo.GetFileContentsImpl{Client: cl})
 	tools.Register(s, &repo.CreateFileImpl{Client: cl})
 	tools.Register(s, &repo.UpdateFileImpl{Client: cl})
@@ -155,7 +165,8 @@ func createServer(cl *tools.Client) *mcp.Server {
 	})
 	// Enrich schema validation errors so a rejected field name also reports
 	// the accepted ones. Must be added before any request is served.
-	server.AddReceivingMiddleware(tools.ValidationErrorMiddleware())
+	// Redaction comes first and so sees the final text of every error.
+	server.AddReceivingMiddleware(tools.RedactErrorsMiddleware(cl), tools.ValidationErrorMiddleware())
 
 	registerCommands(server, cl)
 

@@ -48,6 +48,52 @@ func nameToWikiSubURL(name string) string {
 	return result
 }
 
+// wikiPageEndpoints returns the paths to try for a wiki page: first pageName as
+// given, which may be a sub_url slug, then the slug derived from it as a title.
+// There is only one path when both are the same.
+func wikiPageEndpoints(owner, repo, pageName string) ([]string, error) {
+	if err := checkPathText(pageName, false); err != nil {
+		return nil, fmt.Errorf("invalid page_name: %w", err)
+	}
+	given := strings.NewReplacer("?", "%3F", "#", "%23").Replace(pageName)
+	if _, err := url.PathUnescape(given); err != nil {
+		// A title with a literal percent sign, not an encoded slug.
+		given = strings.ReplaceAll(url.PathEscape(pageName), "%2F", "/")
+	}
+	names := []string{given}
+	if slug := nameToWikiSubURL(pageName); slug != given {
+		// A title containing "%2f" is passed through unescaped.
+		names = append(names, strings.NewReplacer("?", "%3F", "#", "%23").Replace(slug))
+	}
+	var out []string
+	for _, name := range names {
+		endpoint, err := repoEndpoint(owner, repo, "/wiki/page/%s", name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, endpoint)
+	}
+	return out, nil
+}
+
+// sendWikiPageRequest sends a request for one page. The API only accepts the
+// slug form, so if the first path answers 404 the second one is tried; if that
+// fails too, the first error is returned.
+func (c *Client) sendWikiPageRequest(method, owner, repo, pageName string, param, result any) error {
+	endpoints, err := wikiPageEndpoints(owner, repo, pageName)
+	if err != nil {
+		return err
+	}
+	first := c.sendSimpleRequest(method, endpoints[0], param, result)
+	if first == nil || !isNotFoundErr(first) || len(endpoints) == 1 {
+		return first
+	}
+	if c.sendSimpleRequest(method, endpoints[1], param, result) == nil {
+		return nil
+	}
+	return first
+}
+
 // MyListWikiPages lists all wiki pages in a repository.
 // It paginates through all results since the Gitea/Forgejo API defaults
 // to returning only 30 items per page.
@@ -58,10 +104,13 @@ func (c *Client) MyListWikiPages(owner, repo string) ([]*types.MyWikiPageMetaDat
 	limit := 50
 
 	for {
-		endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/wiki/pages?page=%d&limit=%d", owner, repo, page, limit)
+		endpoint, err := repoEndpoint(owner, repo, "/wiki/pages?page=%d&limit=%d", page, limit)
+		if err != nil {
+			return nil, err
+		}
 
 		var result []*types.MyWikiPageMetaData
-		err := c.sendSimpleRequest("GET", endpoint, nil, &result)
+		err = c.sendSimpleRequest("GET", endpoint, nil, &result)
 		if err != nil {
 			// First page error means wiki not initialized or other failure
 			if page == 1 {
@@ -92,42 +141,24 @@ func (c *Client) MyListWikiPages(owner, repo string) ([]*types.MyWikiPageMetaDat
 // pageName is converted via nameToWikiSubURL and retried once. This avoids
 // forcing callers to know about Gitea's internal slug encoding.
 func (c *Client) MyGetWikiPage(owner, repo, pageName string) (*types.MyWikiPage, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, pageName)
-
 	var result types.MyWikiPage
-	err := c.sendSimpleRequest("GET", endpoint, nil, &result)
-	if err == nil {
-		return &result, nil
-	}
-	if !isNotFoundErr(err) {
+	if err := c.sendWikiPageRequest("GET", owner, repo, pageName, nil, &result); err != nil {
 		return nil, err
 	}
-
-	// Retry with the slug form derived from the title.
-	slug := nameToWikiSubURL(pageName)
-	if slug == pageName {
-		return nil, err
-	}
-	endpoint = fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, slug)
-	result = types.MyWikiPage{}
-	if err2 := c.sendSimpleRequest("GET", endpoint, nil, &result); err2 != nil {
-		return nil, err
-	}
-
 	return &result, nil
 }
 
 // MyCreateWikiPage creates a new wiki page.
 // POST /repos/{owner}/{repo}/wiki/new
 func (c *Client) MyCreateWikiPage(owner, repo string, options types.MyCreateWikiPageOptions) (*types.MyWikiPage, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/wiki/new", owner, repo)
-
-	var result types.MyWikiPage
-	err := c.sendSimpleRequest("POST", endpoint, options, &result)
+	endpoint, err := repoEndpoint(owner, repo, "/wiki/new")
 	if err != nil {
 		return nil, err
 	}
-
+	var result types.MyWikiPage
+	if err := c.sendSimpleRequest("POST", endpoint, options, &result); err != nil {
+		return nil, err
+	}
 	return &result, nil
 }
 
@@ -136,29 +167,7 @@ func (c *Client) MyCreateWikiPage(owner, repo string, options types.MyCreateWiki
 //
 // See MyGetWikiPage for why pageName is retried as a slug on 404.
 func (c *Client) MyDeleteWikiPage(owner, repo, pageName string) error {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, pageName)
-
-	// DELETE returns 204 No Content on success
-	var result interface{}
-	err := c.sendSimpleRequest("DELETE", endpoint, nil, &result)
-	if err == nil {
-		return nil
-	}
-	if !isNotFoundErr(err) {
-		return err
-	}
-
-	slug := nameToWikiSubURL(pageName)
-	if slug == pageName {
-		return err
-	}
-	endpoint = fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, slug)
-	result = nil
-	if err2 := c.sendSimpleRequest("DELETE", endpoint, nil, &result); err2 != nil {
-		return err
-	}
-
-	return nil
+	return c.sendWikiPageRequest("DELETE", owner, repo, pageName, nil, nil)
 }
 
 // MyEditWikiPage edits an existing wiki page.
@@ -166,26 +175,9 @@ func (c *Client) MyDeleteWikiPage(owner, repo, pageName string) error {
 //
 // See MyGetWikiPage for why pageName is retried as a slug on 404.
 func (c *Client) MyEditWikiPage(owner, repo, pageName string, options types.MyCreateWikiPageOptions) (*types.MyWikiPage, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, pageName)
-
 	var result types.MyWikiPage
-	err := c.sendSimpleRequest("PATCH", endpoint, options, &result)
-	if err == nil {
-		return &result, nil
-	}
-	if !isNotFoundErr(err) {
+	if err := c.sendWikiPageRequest("PATCH", owner, repo, pageName, options, &result); err != nil {
 		return nil, err
 	}
-
-	slug := nameToWikiSubURL(pageName)
-	if slug == pageName {
-		return nil, err
-	}
-	endpoint = fmt.Sprintf("/api/v1/repos/%s/%s/wiki/page/%s", owner, repo, slug)
-	result = types.MyWikiPage{}
-	if err2 := c.sendSimpleRequest("PATCH", endpoint, options, &result); err2 != nil {
-		return nil, err
-	}
-
 	return &result, nil
 }

@@ -90,19 +90,26 @@ type createBranchProtectionBody struct {
 	BranchProtectionRules
 }
 
-func protectionEndpoint(owner, repo string) string {
-	return fmt.Sprintf("/api/v1/repos/%s/%s/branch_protections", url.PathEscape(owner), url.PathEscape(repo))
+func protectionEndpoint(owner, repo string) (string, error) {
+	return repoEndpoint(owner, repo, "/branch_protections")
 }
 
-func protectionRuleEndpoint(owner, repo, name string) string {
-	return protectionEndpoint(owner, repo) + "/" + url.PathEscape(name)
+func protectionRuleEndpoint(owner, repo, name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("the name of the branch protection rule is required")
+	}
+	return repoEndpoint(owner, repo, "/branch_protections/%s", url.PathEscape(name))
 }
 
 // MyListBranchProtections lists a repository's branch protection rules.
 // GET /repos/{owner}/{repo}/branch_protections
 func (c *Client) MyListBranchProtections(owner, repo string) ([]*BranchProtection, error) {
+	endpoint, err := protectionEndpoint(owner, repo)
+	if err != nil {
+		return nil, err
+	}
 	var out []*BranchProtection
-	if err := c.sendSimpleRequest("GET", protectionEndpoint(owner, repo), nil, &out); err != nil {
+	if err := c.sendSimpleRequest("GET", endpoint, nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -111,8 +118,12 @@ func (c *Client) MyListBranchProtections(owner, repo string) ([]*BranchProtectio
 // MyGetBranchProtection gets one branch protection rule by name.
 // GET /repos/{owner}/{repo}/branch_protections/{name}
 func (c *Client) MyGetBranchProtection(owner, repo, name string) (*BranchProtection, error) {
+	endpoint, err := protectionRuleEndpoint(owner, repo, name)
+	if err != nil {
+		return nil, err
+	}
 	var out BranchProtection
-	if err := c.sendSimpleRequest("GET", protectionRuleEndpoint(owner, repo, name), nil, &out); err != nil {
+	if err := c.sendSimpleRequest("GET", endpoint, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -122,9 +133,13 @@ func (c *Client) MyGetBranchProtection(owner, repo, name string) (*BranchProtect
 // branch name or glob pattern the rule applies to.
 // POST /repos/{owner}/{repo}/branch_protections
 func (c *Client) MyCreateBranchProtection(owner, repo, ruleName string, rules BranchProtectionRules) (*BranchProtection, error) {
+	endpoint, err := protectionEndpoint(owner, repo)
+	if err != nil {
+		return nil, err
+	}
 	var out BranchProtection
 	body := createBranchProtectionBody{RuleName: ruleName, BranchProtectionRules: rules}
-	if err := c.sendSimpleRequest("POST", protectionEndpoint(owner, repo), body, &out); err != nil {
+	if err := c.sendSimpleRequest("POST", endpoint, body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -134,8 +149,12 @@ func (c *Client) MyCreateBranchProtection(owner, repo, ruleName string, rules Br
 // rule; nil fields keep their current value.
 // PATCH /repos/{owner}/{repo}/branch_protections/{name}
 func (c *Client) MyEditBranchProtection(owner, repo, name string, rules BranchProtectionRules) (*BranchProtection, error) {
+	endpoint, err := protectionRuleEndpoint(owner, repo, name)
+	if err != nil {
+		return nil, err
+	}
 	var out BranchProtection
-	if err := c.sendSimpleRequest("PATCH", protectionRuleEndpoint(owner, repo, name), rules, &out); err != nil {
+	if err := c.sendSimpleRequest("PATCH", endpoint, rules, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -144,7 +163,11 @@ func (c *Client) MyEditBranchProtection(owner, repo, name string, rules BranchPr
 // MyDeleteBranchProtection deletes a branch protection rule.
 // DELETE /repos/{owner}/{repo}/branch_protections/{name}
 func (c *Client) MyDeleteBranchProtection(owner, repo, name string) error {
-	_, err := c.sendRawRequest("DELETE", protectionRuleEndpoint(owner, repo, name), nil)
+	endpoint, err := protectionRuleEndpoint(owner, repo, name)
+	if err != nil {
+		return err
+	}
+	_, err = c.sendRawRequest("DELETE", endpoint, nil)
 	return err
 }
 
@@ -179,7 +202,10 @@ type EditRepositoryOptions struct {
 // PATCH /repos/{owner}/{repo}
 func (c *Client) MyEditRepository(owner, repo string, opt EditRepositoryOptions) (*forgejo.Repository, error) {
 	var out forgejo.Repository
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo))
+	endpoint, err := repoEndpoint(owner, repo, "")
+	if err != nil {
+		return nil, err
+	}
 	if err := c.sendSimpleRequest("PATCH", endpoint, opt, &out); err != nil {
 		return nil, err
 	}

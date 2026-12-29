@@ -42,14 +42,14 @@ Example:
 
 		cl, err := tools.NewClient(base, token, "", nil)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error creating SDK client: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error creating SDK client: %s\n", tools.Redact(err.Error(), token))
 			os.Exit(1)
 		}
 
 		server := createServer(cl)
 		err = server.Run(context.TODO(), &mcp.StdioTransport{})
-		fmt.Fprintf(os.Stderr, "Server exited with error: %v\n", err)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "Server exited with error: %s\n", tools.Redact(err.Error(), token))
 			os.Exit(1)
 		}
 	},

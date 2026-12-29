@@ -44,7 +44,10 @@ func (c *Client) MyListActionTasks(owner, repo string, opt MyListActionTasksOpti
 		q.Set("limit", fmt.Sprintf("%d", opt.Limit))
 	}
 
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/actions/tasks", owner, repo)
+	endpoint, err := repoEndpoint(owner, repo, "/actions/tasks")
+	if err != nil {
+		return nil, err
+	}
 	if enc := q.Encode(); enc != "" {
 		endpoint += "?" + enc
 	}

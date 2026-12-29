@@ -7,8 +7,6 @@
 package tools
 
 import (
-	"fmt"
-
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 )
 
@@ -21,10 +19,13 @@ type MyEditAttachmentOptions struct {
 // MyListIssueAttachments lists all attachments of an issue.
 // GET /repos/{owner}/{repo}/issues/{index}/assets
 func (c *Client) MyListIssueAttachments(owner, repo string, index int64) ([]*forgejo.Attachment, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/assets", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/assets", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var result []*forgejo.Attachment
-	err := c.sendSimpleRequest("GET", endpoint, nil, &result)
+	err = c.sendSimpleRequest("GET", endpoint, nil, &result)
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +36,14 @@ func (c *Client) MyListIssueAttachments(owner, repo string, index int64) ([]*for
 // MyDeleteIssueAttachment deletes an attachment from an issue.
 // DELETE /repos/{owner}/{repo}/issues/{index}/assets/{attachment_id}
 func (c *Client) MyDeleteIssueAttachment(owner, repo string, index, attachmentID int64) error {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/assets/%d", owner, repo, index, attachmentID)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/assets/%d", index, attachmentID)
+	if err != nil {
+		return err
+	}
 
 	// DELETE returns 204 No Content on success, so we can use nil as response target
 	var result interface{}
-	err := c.sendSimpleRequest("DELETE", endpoint, nil, &result)
+	err = c.sendSimpleRequest("DELETE", endpoint, nil, &result)
 	if err != nil {
 		return err
 	}
@@ -50,10 +54,13 @@ func (c *Client) MyDeleteIssueAttachment(owner, repo string, index, attachmentID
 // MyEditIssueAttachment edits an attachment of an issue.
 // PATCH /repos/{owner}/{repo}/issues/{index}/assets/{attachment_id}
 func (c *Client) MyEditIssueAttachment(owner, repo string, index, attachmentID int64, options MyEditAttachmentOptions) (*forgejo.Attachment, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/assets/%d", owner, repo, index, attachmentID)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/assets/%d", index, attachmentID)
+	if err != nil {
+		return nil, err
+	}
 
 	var result forgejo.Attachment
-	err := c.sendSimpleRequest("PATCH", endpoint, options, &result)
+	err = c.sendSimpleRequest("PATCH", endpoint, options, &result)
 	if err != nil {
 		return nil, err
 	}

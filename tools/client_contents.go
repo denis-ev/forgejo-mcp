@@ -7,8 +7,6 @@
 package tools
 
 import (
-	"fmt"
-
 	"github.com/raohwork/forgejo-mcp/types"
 )
 
@@ -19,7 +17,10 @@ import (
 // no binding for the multi-file endpoint, so this issues the request directly
 // while reusing the SDK's authentication settings.
 func (c *Client) MyChangeFiles(owner, repo string, options types.MyChangeFilesOptions) (*types.MyFilesResponse, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/contents", owner, repo)
+	endpoint, err := repoEndpoint(owner, repo, "/contents")
+	if err != nil {
+		return nil, err
+	}
 
 	var result types.MyFilesResponse
 	if err := c.sendSimpleRequest("POST", endpoint, options, &result); err != nil {

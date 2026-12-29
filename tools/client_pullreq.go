@@ -7,8 +7,6 @@
 package tools
 
 import (
-	"fmt"
-
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 )
 
@@ -27,7 +25,10 @@ type MyCreatePullReviewCommentOptions struct {
 // thread at a given file and line.
 // POST /repos/{owner}/{repo}/pulls/{index}/reviews/{id}/comments
 func (c *Client) MyCreatePullReviewComment(owner, repo string, index, reviewID int64, opt MyCreatePullReviewCommentOptions) (*forgejo.PullReviewComment, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/pulls/%d/reviews/%d/comments", owner, repo, index, reviewID)
+	endpoint, err := repoEndpoint(owner, repo, "/pulls/%d/reviews/%d/comments", index, reviewID)
+	if err != nil {
+		return nil, err
+	}
 
 	var result forgejo.PullReviewComment
 	if err := c.sendSimpleRequest("POST", endpoint, opt, &result); err != nil {

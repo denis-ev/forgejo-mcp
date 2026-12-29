@@ -10,6 +10,72 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 > line from `v0.1.0` onward, targeting current Forgejo (verified against
 > **v16.0.1**). See the "About This Fork" section in the README for details.
 
+## [Unreleased]
+
+### Added
+
+- **`create_repository`** tool — create a repository in the token's own account
+  or in an organization. Private unless `private` is explicitly `false`; the
+  result is read back and a mismatch is an error that says the repository
+  exists. ([#21](https://github.com/denis-ev/forgejo-mcp/issues/21))
+- **Collaborator tools** — `list_collaborators`, `get_collaborator_permission`,
+  `add_collaborator` and `remove_collaborator`. The permission is always
+  explicit (Forgejo would otherwise grant write). The tool sends the direct
+  setting even if a team already gives the same access; Forgejo's API cannot
+  report that setting, so the result shows that it was accepted, the verified
+  membership and the effective access. A renamed repository is an error instead
+  of a silent no-op.
+  ([#22](https://github.com/denis-ev/forgejo-mcp/issues/22))
+- **`delete_repository`** tool, **off by default** — neither listed nor callable
+  unless the server process runs with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`. When
+  enabled it is a dry run unless `dry_run` is `false`, needs the exact full name
+  as confirmation and refuses repositories with open issues or pull requests by
+  default. Dry runs and deletion requests are logged to stderr; calls rejected
+  before that point are not.
+
+### Changed
+
+**Behaviour changes:**
+
+- Owner and repository names are validated before every hand-written API call;
+  only letters, digits, `.`, `_` and `-` are accepted. Wiki page names may no
+  longer contain `.`, `..` or empty path parts, backslashes or control
+  characters; `?`, `#` and `%` in a page name now work.
+- **Gitea < 1.12 is not supported; Forgejo only recommended.** There, writing a
+  file without a `branch` now fails with a clear error; pass the branch or
+  upgrade. Some other tools need a newer Gitea, for example 1.14 for reading
+  pull requests, and otherwise fail with "server too old". Forgejo is not
+  affected.
+- Errors no longer quote the server's explanation of a failed request. They
+  consist of the HTTP status and, where Forgejo's explanation is a known one, our
+  copy of its text; anything else is reported as withheld. Errors can still name
+  repositories the server reported, after checking that they are valid names.
+  Connection errors no longer contain the server address.
+- Redirects are no longer followed for anything but reads, and for reads only
+  within the API of the configured server, where they may lead to another path
+  (as for a renamed repository). `--server` must be the final address:
+  if it redirects, for example from http to https, calls now fail.
+- `--server` must be an http or https URL. The server's version must be readable
+  when a client is set up: at startup with a fixed token, otherwise with the first
+  requests of a user.
+
+### Security
+
+- **Unintended deletion of a repository.** Up to and including v0.12.0,
+  `delete_wiki_page`, `delete_issue_attachment`, `remove_issue_dependency` and
+  `remove_issue_blocking` did not validate their arguments sufficiently and
+  could delete the whole repository instead of the selected item, if the token
+  is allowed to. **Mitigation:** hide these four tools with your MCP client's
+  tool filter until you have upgraded.
+- Every write, and the initial request of every read, is now bound to the method
+  and path of the selected operation on the configured server, and refused
+  otherwise. No tool can delete an
+  organization or account. Deleting a repository is only possible with
+  `delete_repository`, if the operator has enabled it. Tools that delete
+  something inside a repository are available as before.
+- As a second line of defence, text that looks like a credential is removed from
+  tool errors and logs on a best effort basis.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

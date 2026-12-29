@@ -37,7 +37,7 @@ func newKeyServer(t *testing.T, fn func(r keyReq, w http.ResponseWriter)) *keySe
 			return
 		}
 		kr := keyReq{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery}
-		if r.Method == "POST" {
+		if r.Method == "POST" || r.Method == "PUT" {
 			json.NewDecoder(r.Body).Decode(&kr.body)
 		}
 		ks.mu.Lock()
@@ -274,8 +274,8 @@ func TestDeployKeyErrorMapping(t *testing.T) {
 		{422, "Invalid key content: RSA key too short", "RSA key is too short"},
 		{500, "boom", ""},
 		// a server parser error quoting the submitted key
-		{422, "Invalid key content: cannot parse " + line, "[key]"},
-		{422, "Invalid key content: bad data " + b64, "[key]"},
+		{422, "Invalid key content: cannot parse " + line, "Invalid key content"},
+		{422, "Invalid key content: bad data " + b64, "Invalid key content"},
 	}
 	for i, c := range cases {
 		t.Run(fmt.Sprintf("%d-%d", c.status, i), func(t *testing.T) {

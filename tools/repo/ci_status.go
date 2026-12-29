@@ -197,7 +197,7 @@ func (impl GetCIStatusImpl) collectActionChecks(owner, repoName, sha string) (ch
 		})
 		if err != nil {
 			if len(runs) == 0 {
-				return nil, fmt.Sprintf("Actions runs could not be read (%v); showing commit statuses only.", err)
+				return nil, fmt.Sprintf("Actions runs could not be read (%s); showing commit statuses only.", impl.Client.Redact(err.Error()))
 			}
 			break
 		}
@@ -223,7 +223,7 @@ func (impl GetCIStatusImpl) collectActionChecks(owner, repoName, sha string) (ch
 				Name:     r.Title,
 				RawState: r.Status,
 				State:    normalizeCIState(r.Status),
-				Detail:   fmt.Sprintf("run-level state; jobs unavailable (%v)", err),
+				Detail:   fmt.Sprintf("run-level state; jobs unavailable (%s)", impl.Client.Redact(err.Error())),
 				URL:      r.HTMLURL,
 				RunID:    r.ID,
 			})

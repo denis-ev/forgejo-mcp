@@ -292,3 +292,18 @@ func TestDeployKeyHelp(t *testing.T) {
 		t.Error("repository notes do not state the read-only default")
 	}
 }
+
+func TestHelpCoversRepoCreationAndDeletionPolicy(t *testing.T) {
+	registerSample(t)
+	overview := Render("")
+	for _, want := range []string{"Create a repo and give a user access", "Repository deletion is off by default"} {
+		if !strings.Contains(overview, want) {
+			t.Errorf("overview is missing %q", want)
+		}
+	}
+	for _, topic := range []string{"collaborator", "collaborators", "access"} {
+		if got := Render(topic); !strings.Contains(got, "# Repository") || !strings.Contains(got, "add_collaborator") {
+			t.Errorf("topic %q does not lead to the repository help", topic)
+		}
+	}
+}

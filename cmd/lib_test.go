@@ -6,6 +6,8 @@ package cmd
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 // Exercise the first protocol response, not the client's pagination iterator:
 // some MCP clients do not follow nextCursor during initial tool discovery.
 func TestFirstToolListContainsCompleteCatalog(t *testing.T) {
+	t.Setenv(destructiveVar, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -147,5 +150,136 @@ func TestAddDeployKeySchemaErrorsWithholdValues(t *testing.T) {
 		Arguments: map[string]any{"owner": "o", "repo": "r", "title": "t", "key": "x", "readonly": true}}))
 	if !strings.Contains(out, "expected one of") || !strings.Contains(out, "read_only") {
 		t.Errorf("unknown field error lost its field list: %s", out)
+	}
+}
+
+const destructiveVar = "FORGEJOMCP_ENABLE_DESTRUCTIVE"
+
+// connect returns a client session with a server built from the current
+// environment.
+func connect(t *testing.T) (context.Context, *mcp.ClientSession) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := createServer(nil).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return ctx, cs
+}
+
+func served(t *testing.T, ctx context.Context, cs *mcp.ClientSession) map[string]*mcp.Tool {
+	t.Helper()
+	res, err := cs.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]*mcp.Tool{}
+	for _, tool := range res.Tools {
+		out[tool.Name] = tool
+	}
+	return out
+}
+
+func TestDestructiveEnabledOnlyForExactlyOne(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "0": false, "true": false, "yes": false, " 1": false, "1 ": false, "11": false, "1": true} {
+		t.Setenv(destructiveVar, value)
+		if got := tools.DestructiveEnabled(); got != want {
+			t.Errorf("%q: got %t, want %t", value, got, want)
+		}
+	}
+	os.Unsetenv(destructiveVar) // t.Setenv restores the original value
+	if tools.DestructiveEnabled() {
+		t.Error("enabled with the variable unset")
+	}
+}
+
+// delete_repository must be neither listed nor callable by default. The
+// values here are the ones somebody might expect to work.
+func TestDeleteRepositoryIsNotServedByDefault(t *testing.T) {
+	for _, value := range []string{"", "0", "true"} {
+		t.Setenv(destructiveVar, value)
+		ctx, cs := connect(t)
+		if got := served(t, ctx, cs); got["delete_repository"] != nil {
+			t.Fatalf("delete_repository is listed with %s=%q", destructiveVar, value)
+		} else if len(got) != 92 {
+			t.Errorf("default catalog has %d tools, want 92; update the count when adding tools", len(got))
+		}
+		// The nil API client would panic if the call got as far as the handler.
+		_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "delete_repository",
+			Arguments: map[string]any{"owner": "o", "repo": "r", "confirm_name": "o/r", "dry_run": false}})
+		if err == nil || !strings.Contains(err.Error(), "unknown tool") {
+			t.Errorf("calling delete_repository: %v, want an unknown tool error", err)
+		}
+	}
+	if _, ok := tools.LookupRegisteredTool("delete_repository"); ok {
+		t.Error("help would describe delete_repository")
+	}
+}
+
+// The registry behind the help tool is global, so the enabled case runs in a
+// process of its own instead of leaking into the other tests.
+func TestDeleteRepositoryServedWhenEnabled(t *testing.T) {
+	if os.Getenv("FORGEJOMCP_TEST_CHILD") == "1" {
+		ctx, cs := connect(t)
+		tool := served(t, ctx, cs)["delete_repository"]
+		if tool == nil {
+			t.Fatal("delete_repository is not served although enabled")
+		}
+		if a := tool.Annotations; a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
+			t.Errorf("annotations: %+v", a)
+		}
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestDeleteRepositoryServedWhenEnabled$", "-test.v")
+	child.Env = append(os.Environ(), destructiveVar+"=1", "FORGEJOMCP_TEST_CHILD=1")
+	out, err := child.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: TestDeleteRepositoryServedWhenEnabled") {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+}
+
+func TestRepoAdminToolAnnotationsAndInputs(t *testing.T) {
+	t.Setenv(destructiveVar, "")
+	ctx, cs := connect(t)
+	got := served(t, ctx, cs)
+	yes, no := true, false
+	for name, want := range map[string]struct {
+		readOnly    bool
+		destructive *bool
+	}{
+		"create_repository":           {false, &no},
+		"list_collaborators":          {true, nil},
+		"get_collaborator_permission": {true, nil},
+		"add_collaborator":            {false, &no},
+		"remove_collaborator":         {false, &yes},
+	} {
+		tool := got[name]
+		if tool == nil {
+			t.Errorf("%s is not served", name)
+			continue
+		}
+		a := tool.Annotations
+		if a.ReadOnlyHint != want.readOnly || (a.DestructiveHint == nil) != (want.destructive == nil) ||
+			(want.destructive != nil && *a.DestructiveHint != *want.destructive) {
+			t.Errorf("%s annotations: %+v", name, a)
+		}
+	}
+
+	for name, args := range map[string]map[string]any{
+		"add_collaborator":  {"owner": "o", "repo": "r", "collaborator": "u"}, // permission missing
+		"create_repository": {"name": "x", "privat": true},                    // misspelt option
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err == nil && !res.IsError {
+			t.Errorf("%s accepted %v", name, args)
+		}
 	}
 }

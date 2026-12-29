@@ -31,6 +31,8 @@ Supported operations:
   - Releases (list, create, edit, delete, manage attachments)
   - Pull requests (list, view, merge, changed files, diff, reviews, review comments, reply to reviews)
   - Repository search and listing (including a user's repositories)
+  - Repository creation (private by default)
+  - Collaborators (list, get permission, add, remove)
   - Repository browsing (read file contents, list directories, list commits, view a commit with diff)
   - Branches and tags (list branches, create branches, list tags, create tags)
   - Deploy keys (list, get, add read-only or read-write public keys, delete)
@@ -47,7 +49,11 @@ Configure your Forgejo instance:
 
 Environment variables (alternative to command line arguments):
   FORGEJOMCP_SERVER - Forgejo server URL
-  FORGEJOMCP_TOKEN  - Access token`,
+  FORGEJOMCP_TOKEN  - Access token
+
+Off by default:
+  FORGEJOMCP_ENABLE_DESTRUCTIVE=1 - Also serve delete_repository, which
+    permanently deletes a repository. Environment only, not a flag.`,
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
