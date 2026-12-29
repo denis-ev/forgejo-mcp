@@ -191,12 +191,12 @@ func served(t *testing.T, ctx context.Context, cs *mcp.ClientSession) map[string
 func TestDestructiveEnabledOnlyForExactlyOne(t *testing.T) {
 	for value, want := range map[string]bool{"": false, "0": false, "true": false, "yes": false, " 1": false, "1 ": false, "11": false, "1": true} {
 		t.Setenv(destructiveVar, value)
-		if got := destructiveEnabled(); got != want {
+		if got := tools.DestructiveEnabled(); got != want {
 			t.Errorf("%q: got %t, want %t", value, got, want)
 		}
 	}
 	os.Unsetenv(destructiveVar) // t.Setenv restores the original value
-	if destructiveEnabled() {
+	if tools.DestructiveEnabled() {
 		t.Error("enabled with the variable unset")
 	}
 }

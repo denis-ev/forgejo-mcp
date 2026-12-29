@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -31,12 +32,15 @@ type DeleteRepositoryParams struct {
 // DeleteRepositoryImpl implements the delete_repository tool.
 //
 // The server registers it only when the operator sets
-// FORGEJOMCP_ENABLE_DESTRUCTIVE=1 (see cmd/lib.go). Enabled repeats that
-// decision here, so that registering the tool by mistake is not enough to make
-// it work.
+// FORGEJOMCP_ENABLE_DESTRUCTIVE=1 (see cmd/lib.go). The handler and the client's
+// transport check the same setting again, so that registering the tool by
+// mistake is not enough to make it work.
+//
+// The checks before the deletion are a snapshot, not a condition Forgejo
+// enforces: an issue opened, or a repository renamed and replaced, between the
+// last check and the DELETE is not noticed.
 type DeleteRepositoryImpl struct {
-	Client  *tools.Client
-	Enabled bool
+	Client *tools.Client
 	// Log receives one line per attempt and outcome; nil means os.Stderr.
 	// Never stdout, which carries the protocol in stdio mode.
 	Log io.Writer
@@ -49,6 +53,7 @@ func (DeleteRepositoryImpl) Definition() *mcp.Tool {
 		Title: "Delete Repository",
 		Description: "PERMANENTLY delete a repository with its issues, pull requests, wiki and releases. Forgejo cannot restore it. " +
 			"By default this is a dry run that only reports what would be deleted. " +
+			"Changes made by others between the checks and the deletion are not noticed. " +
 			"Back up the repository first; a clone does not contain issues, pull requests or comments. " + adminNote,
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: tools.BoolPtr(true)},
 		InputSchema: &jsonschema.Schema{
@@ -69,7 +74,7 @@ func (DeleteRepositoryImpl) Definition() *mcp.Tool {
 // Handler reports on or deletes the repository.
 func (impl DeleteRepositoryImpl) Handler() mcp.ToolHandlerFor[DeleteRepositoryParams, any] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, args DeleteRepositoryParams) (*mcp.CallToolResult, any, error) {
-		if !impl.Enabled {
+		if !tools.DestructiveEnabled() {
 			return nil, nil, fmt.Errorf("delete_repository is disabled on this server; nothing was deleted")
 		}
 		if err := validateRepoRef(args.Owner, args.Repo); err != nil {
@@ -103,17 +108,22 @@ func (impl DeleteRepositoryImpl) Handler() mcp.ToolHandlerFor[DeleteRepositoryPa
 			if dryRun {
 				mode = "dry-run"
 			}
-			fmt.Fprintf(w, "%s delete_repository account=%q repo=%q id=%d mode=%s result=%q\n",
+			line := fmt.Sprintf("%s delete_repository account=%q repo=%q id=%d mode=%s result=%q",
 				time.Now().UTC().Format(time.RFC3339), me.UserName, r.FullName, r.ID, mode, result)
+			fmt.Fprintln(w, impl.Client.Redact(line))
 		}
 
-		blocked := (r.OpenIssues > 0 || r.OpenPulls > 0) && !args.AllowOpenItems
+		openIssues, openPulls, err := impl.Client.RepoOpenItems(args.Owner, args.Repo)
+		if err != nil {
+			return nil, nil, fmt.Errorf("could not count open issues and pull requests; nothing was deleted: %w", err)
+		}
+		blocked := (openIssues > 0 || openPulls > 0) && !args.AllowOpenItems
 		if dryRun {
 			logf("reported only")
 			var b strings.Builder
 			fmt.Fprintf(&b, "DRY RUN: nothing was deleted. This would permanently delete %s:\n\n", r.FullName)
 			fmt.Fprintf(&b, "- ID: %d\n- Visibility: %s\n- Size: %d KiB\n", r.ID, visibilityOf(r), r.Size)
-			fmt.Fprintf(&b, "- Open issues: %d\n- Open pull requests: %d\n- Releases: %d\n- Forks: %d\n", r.OpenIssues, r.OpenPulls, r.Releases, r.Forks)
+			fmt.Fprintf(&b, "- Open issues: %d\n- Open pull requests: %d\n- Releases: %d\n- Forks: %d\n", openIssues, openPulls, r.Releases, r.Forks)
 			fmt.Fprintf(&b, "- Last update: %s\n\n", r.Updated.UTC().Format(time.RFC3339))
 			if blocked {
 				b.WriteString("A real call would be REFUSED because of the open items, unless allow_open_items is true.\n")
@@ -126,20 +136,25 @@ func (impl DeleteRepositoryImpl) Handler() mcp.ToolHandlerFor[DeleteRepositoryPa
 		if blocked {
 			logf("refused: open items")
 			return nil, nil, fmt.Errorf("%s has %d open issues and %d open pull requests; nothing was deleted. Set allow_open_items=true to delete it anyway",
-				r.FullName, r.OpenIssues, r.OpenPulls)
+				r.FullName, openIssues, openPulls)
 		}
 
 		logf("sending DELETE")
-		resp, err = impl.Client.DeleteRepo(args.Owner, args.Repo)
-		if err := requireStatus("delete repository "+r.FullName, resp, err, http.StatusNoContent); err != nil {
-			logf(fmt.Sprintf("failed or unconfirmed: HTTP %d", statusOf(resp)))
-			return nil, nil, err
+		status, err := impl.Client.DeleteRepository(ctx, args.Owner, args.Repo)
+		if err != nil || status != http.StatusNoContent {
+			logf(fmt.Sprintf("failed or unconfirmed: HTTP %d", status))
+			var resp *forgejo.Response
+			if status != 0 {
+				resp = &forgejo.Response{Response: &http.Response{StatusCode: status}}
+			}
+			return nil, nil, repoAdminError("delete repository "+r.FullName, resp, err, true)
 		}
-		// Only a 404 proves the deletion.
-		if _, resp, _ = impl.Client.GetRepo(args.Owner, args.Repo); statusOf(resp) != http.StatusNotFound {
+		// Only a 404 for the ID proves the deletion; the name alone could also
+		// be free because of a rename.
+		if _, resp, _ = impl.Client.GetRepoByID(r.ID); statusOf(resp) != http.StatusNotFound {
 			logf(fmt.Sprintf("unconfirmed: read-back HTTP %d", statusOf(resp)))
-			return nil, nil, fmt.Errorf("Forgejo accepted the deletion of %s, but it is UNCONFIRMED: reading it back returned HTTP %d instead of 404",
-				r.FullName, statusOf(resp))
+			return nil, nil, fmt.Errorf("Forgejo accepted the deletion of %s, but it is UNCONFIRMED: reading ID %d back returned HTTP %d instead of 404",
+				r.FullName, r.ID, statusOf(resp))
 		}
 		logf("deleted")
 		return textResult(fmt.Sprintf("Deleted repository %s (ID %d). This cannot be undone.", r.FullName, r.ID)), nil, nil

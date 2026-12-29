@@ -108,7 +108,9 @@ func newFakeForge(t *testing.T) *fakeForge {
 				delete(f.collab, user)
 				reply(w, 204, nil)
 			}
-		case strings.HasPrefix(path, "/repos/"):
+		case path == "/repositories/42" && !f.exists:
+			reply(w, 404, message("gone"))
+		case strings.HasPrefix(path, "/repos/"), path == "/repositories/42":
 			if r.method == "DELETE" {
 				f.exists = false
 				reply(w, 204, nil)
@@ -394,30 +396,56 @@ func TestAddCollaborator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantAll(t, out, "Added agent", "o/r", "before: none", "now: read")
+		wantAll(t, out, "Added agent", "o/r", "setting: read, accepted", "none before, read now")
 
 		out, err = call(t, h, add("read"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantAll(t, out, "already a collaborator", "nothing was changed")
-		if n := len(f.writes()); n != 1 {
-			t.Fatalf("%d writes after a repeated add, want 1", n)
-		}
+		wantAll(t, out, "existing collaborator", "read before, read now")
 
 		out, err = call(t, h, add("write"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantAll(t, out, "Changed the access", "before: read", "now: write")
+		wantAll(t, out, "Set the access of existing collaborator", "read before, write now")
 		if strings.Contains(out, "Added") {
 			t.Errorf("a change is worded as an addition: %s", out)
 		}
-		for i, want := range []string{"read", "write"} {
+		for i, want := range []string{"read", "read", "write"} {
 			w := f.writes()[i]
 			if w.method != "PUT" || w.path != "/api/v1/repos/o/r/collaborators/agent" || w.body["permission"] != want {
 				t.Errorf("write %d: %+v", i, w)
 			}
+		}
+	})
+	// A team already gives the access asked for. The direct grant must be made
+	// anyway, or the user silently drops back when the team access ends.
+	t.Run("team access does not replace the direct setting", func(t *testing.T) {
+		f := newFakeForge(t)
+		f.collab["agent"], f.effective["agent"] = "read", "write"
+		out, err := call(t, AddCollaboratorImpl{Client: f.client(t)}.Handler(), add("write"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := f.writes(); len(w) != 1 || w[0].method != "PUT" || w[0].body["permission"] != "write" {
+			t.Fatalf("writes %v, want one PUT for write", w)
+		}
+		if f.collab["agent"] != "write" {
+			t.Errorf("direct setting is still %q", f.collab["agent"])
+		}
+		wantAll(t, out, "setting: write, accepted", "cannot read this setting back")
+	})
+	t.Run("team access of a user who is not a collaborator", func(t *testing.T) {
+		f := newFakeForge(t)
+		f.effective["agent"] = "write"
+		out, err := call(t, AddCollaboratorImpl{Client: f.client(t)}.Handler(), add("write"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAll(t, out, "Added agent", "write before, write now")
+		if f.collab["agent"] != "write" {
+			t.Error("no direct grant was made")
 		}
 	})
 	t.Run("invalid permission sends nothing at all", func(t *testing.T) {
@@ -545,12 +573,15 @@ func TestCollaboratorCheckErrorsAreNotANo(t *testing.T) {
 // ---- delete_repository ----
 
 func deleter(cl *tools.Client, log *bytes.Buffer) mcp.ToolHandlerFor[DeleteRepositoryParams, any] {
-	return DeleteRepositoryImpl{Client: cl, Enabled: true, Log: log}.Handler()
+	return DeleteRepositoryImpl{Client: cl, Log: log}.Handler()
 }
 
 var reallyDelete = DeleteRepositoryParams{Owner: "o", Repo: "r", ConfirmName: "o/r", DryRun: ptr(false)}
 
+const destructiveVar = "FORGEJOMCP_ENABLE_DESTRUCTIVE"
+
 func TestDeleteRepositoryRefusedWhenNotEnabled(t *testing.T) {
+	t.Setenv(destructiveVar, "")
 	f := newFakeForge(t)
 	_, err := call(t, DeleteRepositoryImpl{Client: f.client(t)}.Handler(), reallyDelete)
 	wantErr(t, err, "disabled", "nothing was deleted")
@@ -560,6 +591,7 @@ func TestDeleteRepositoryRefusedWhenNotEnabled(t *testing.T) {
 }
 
 func TestDeleteRepositoryDryRun(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	for name, dry := range map[string]*bool{"unset": nil, "true": ptr(true)} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeForge(t)
@@ -585,6 +617,7 @@ func TestDeleteRepositoryDryRun(t *testing.T) {
 }
 
 func TestDeleteRepositoryConfirmName(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	f := newFakeForge(t)
 	var log bytes.Buffer
 	for _, c := range []string{"", "r", "O/r", "o/r ", "o/other"} {
@@ -603,6 +636,7 @@ func TestDeleteRepositoryConfirmName(t *testing.T) {
 }
 
 func TestDeleteRepositoryOpenItems(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	for _, field := range []string{"open_issues_count", "open_pr_counter"} {
 		f := newFakeForge(t)
 		f.repo[field] = 1
@@ -620,6 +654,7 @@ func TestDeleteRepositoryOpenItems(t *testing.T) {
 }
 
 func TestDeleteRepositorySuccess(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	f := newFakeForge(t)
 	var log bytes.Buffer
 	out, err := call(t, deleter(f.client(t), &log), reallyDelete)
@@ -638,6 +673,7 @@ func TestDeleteRepositorySuccess(t *testing.T) {
 }
 
 func TestDeleteRepositoryNeverReportsFalseSuccess(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	for name, c := range map[string]struct {
 		override func(keyReq, http.ResponseWriter) bool
 		want     string
@@ -672,6 +708,30 @@ func TestDeleteRepositoryNeverReportsFalseSuccess(t *testing.T) {
 			}
 		})
 	}
+	// The name answers 404 but the ID still exists, as after a rename.
+	t.Run("renamed instead of deleted", func(t *testing.T) {
+		f := newFakeForge(t)
+		f.override = func(r keyReq, w http.ResponseWriter) bool {
+			if r.path == "/api/v1/repositories/42" {
+				reply(w, 200, f.repo)
+				return true
+			}
+			return false
+		}
+		var log bytes.Buffer
+		_, err := call(t, deleter(f.client(t), &log), reallyDelete)
+		wantErr(t, err, "UNCONFIRMED")
+	})
+	t.Run("missing counts", func(t *testing.T) {
+		for _, field := range []string{"open_issues_count", "open_pr_counter"} {
+			f := newFakeForge(t)
+			delete(f.repo, field)
+			var log bytes.Buffer
+			_, err := call(t, deleter(f.client(t), &log), reallyDelete)
+			wantErr(t, err, "did not report", "nothing was deleted")
+			f.wantNoWrites(t)
+		}
+	})
 	t.Run("account unknown", func(t *testing.T) {
 		f := newFakeForge(t)
 		f.override = failOn("GET", "/user", 401, "bad token")
@@ -685,6 +745,7 @@ func TestDeleteRepositoryNeverReportsFalseSuccess(t *testing.T) {
 // ---- all write tools ----
 
 func TestMovedRepositoryGetsNoWrite(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	f := newFakeForge(t)
 	f.override = moved
 	cl := f.client(t)
@@ -699,6 +760,7 @@ func TestMovedRepositoryGetsNoWrite(t *testing.T) {
 }
 
 func TestRepoAdminToolsOnClosedServer(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
 	f := newFakeForge(t)
 	cl := f.client(t)
 	f.Close()
@@ -741,4 +803,65 @@ func TestDroppedWriteIsReportedAsUnknown(t *testing.T) {
 	}
 	_, err := call(t, CreateRepositoryImpl{Client: f.client(t)}.Handler(), CreateRepositoryParams{Name: "x"})
 	wantErr(t, err, "UNKNOWN", "before retrying")
+}
+
+// Each new handler against a backend that echoes the token (newKeyServer
+// clients normally use "tok", too short to look for in ordinary text).
+func TestRepoAdminErrorsDoNotEchoCredentials(t *testing.T) {
+	t.Setenv(destructiveVar, "1")
+	const secret = "0123456789abcdef0123456789abcdef01234567"
+	c := CollaboratorParams{Owner: "o", Repo: "r", Collaborator: "agent"}
+	for _, body := range []string{
+		`{"message":"bad header Authorization: token ` + secret + `; required=[write:user]"}`,
+		`<html>upstream said ` + secret + `</html>`,
+		`{"detail":"` + secret + `"}`,
+	} {
+		for _, failing := range []string{"GET", "POST", "PUT", "DELETE"} {
+			f := newFakeForge(t)
+			f.collab["agent"] = "read"
+			f.override = func(r keyReq, w http.ResponseWriter) bool {
+				if r.method != failing {
+					return false
+				}
+				w.WriteHeader(403)
+				w.Write([]byte(body))
+				return true
+			}
+			cl, err := tools.NewClient(f.URL, secret, testForgejoVersion, f.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var log bytes.Buffer
+			failed := 0
+			for name, run := range map[string]func() (string, error){
+				"create": func() (string, error) {
+					return call(t, CreateRepositoryImpl{Client: cl}.Handler(), CreateRepositoryParams{Name: "x"})
+				},
+				"list": func() (string, error) {
+					return call(t, ListCollaboratorsImpl{Client: cl}.Handler(), ListCollaboratorsParams{Owner: "o", Repo: "r"})
+				},
+				"get": func() (string, error) { return call(t, GetCollaboratorPermissionImpl{Client: cl}.Handler(), c) },
+				"add": func() (string, error) {
+					return call(t, AddCollaboratorImpl{Client: cl}.Handler(), AddCollaboratorParams{Owner: "o", Repo: "r", Collaborator: "agent", Permission: "read"})
+				},
+				"remove": func() (string, error) { return call(t, RemoveCollaboratorImpl{Client: cl}.Handler(), c) },
+				"delete": func() (string, error) { return call(t, deleter(cl, &log), reallyDelete) },
+			} {
+				out, err := run()
+				if err != nil {
+					failed++
+					out += err.Error()
+				}
+				if strings.Contains(out, secret) {
+					t.Errorf("%s with failing %s echoes the token: %s", name, failing, out)
+				}
+			}
+			if failed == 0 {
+				t.Errorf("no tool failed with failing %s", failing)
+			}
+			if strings.Contains(log.String(), secret) {
+				t.Errorf("token in the log: %s", log.String())
+			}
+		}
+	}
 }

@@ -45,7 +45,10 @@ func (c *Client) MyListActionRuns(owner, repo string, opt MyListActionRunsOption
 		q.Add("status", opt.Status)
 	}
 
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/actions/runs", owner, repo)
+	endpoint, err := repoEndpoint(owner, repo, "/actions/runs")
+	if err != nil {
+		return nil, err
+	}
 	if enc := q.Encode(); enc != "" {
 		endpoint += "?" + enc
 	}
@@ -60,7 +63,10 @@ func (c *Client) MyListActionRuns(owner, repo string, opt MyListActionRunsOption
 // MyGetActionRun fetches a single Forgejo Actions workflow run by ID.
 // GET /repos/{owner}/{repo}/actions/runs/{run_id}
 func (c *Client) MyGetActionRun(owner, repo string, runID int64) (*types.MyActionRun, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/actions/runs/%d", owner, repo, runID)
+	endpoint, err := repoEndpoint(owner, repo, "/actions/runs/%d", runID)
+	if err != nil {
+		return nil, err
+	}
 
 	var result types.MyActionRun
 	if err := c.sendSimpleRequest("GET", endpoint, nil, &result); err != nil {
@@ -74,7 +80,10 @@ func (c *Client) MyGetActionRun(owner, repo string, runID int64) (*types.MyActio
 // this call is required to discover the job_id needed by MyGetActionJobLogs.
 // GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs
 func (c *Client) MyListActionRunJobs(owner, repo string, runID int64) (types.ActionRunJobList, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/actions/runs/%d/jobs", owner, repo, runID)
+	endpoint, err := repoEndpoint(owner, repo, "/actions/runs/%d/jobs", runID)
+	if err != nil {
+		return nil, err
+	}
 
 	var result types.ActionRunJobList
 	if err := c.sendSimpleRequest("GET", endpoint, nil, &result); err != nil {
@@ -89,7 +98,10 @@ func (c *Client) MyListActionRunJobs(owner, repo string, runID int64) (types.Act
 // retrievable over the REST API rather than only through the web UI.
 // GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs
 func (c *Client) MyGetActionJobLogs(owner, repo string, jobID int64) (string, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/actions/jobs/%d/logs", owner, repo, jobID)
+	endpoint, err := repoEndpoint(owner, repo, "/actions/jobs/%d/logs", jobID)
+	if err != nil {
+		return "", err
+	}
 
 	data, err := c.sendRawRequest("GET", endpoint, nil)
 	if err != nil {

@@ -314,8 +314,8 @@ const knownGaps = "## Known gaps\n\n" +
 	"- Deleting branches\n" +
 	"- Dispatching, re-running or cancelling Actions runs\n" +
 	"- Repository forking, renaming and transfer; webhooks and topics\n" +
-	"- Repository deletion is off by default. If `delete_repository` is not listed, the server operator has not enabled it; " +
-	"do not look for another way\n\n"
+	"- Repository deletion is off by default. If `delete_repository` is not listed, either the server operator has not " +
+	"enabled it or your MCP client hides it with a tool filter. Do not look for another way: no other tool can delete a repository\n\n"
 
 // toolNotes holds per-tool warnings that belong in help rather than in the
 // tool description itself, either because they reference another tool or
@@ -340,6 +340,7 @@ var toolNotes = map[string]string{
 		"Leave `auto_init` off when you will push existing code; `gitignores`, `license` and `readme` are template names and need it on. " +
 		"If the outcome is unclear, check with `get_repository` before trying again.",
 	"add_collaborator": "`permission` is required: `read`, `write` or `admin`. Also changes the access of an existing collaborator. " +
+		"The direct setting is always sent, even if a team already gives that access; Forgejo cannot report the setting itself. " +
 		"`admin` can change settings, collaborators and branch protection rules.",
 	"remove_collaborator": "Removes only the direct grant. Access through a team or a public repository stays and is reported.",
 	"get_collaborator_permission": "The access shown is the effective one from any source, not the collaborator setting itself. " +
@@ -347,7 +348,8 @@ var toolNotes = map[string]string{
 	"list_collaborators": "Lists direct collaborators only, without access levels; the owner and team members are not included.",
 	"delete_repository": "Permanent: Forgejo cannot restore a deleted repository. A dry run unless `dry_run` is `false`. " +
 		"Before a real run, take a mirror clone of the repository and its wiki, copy LFS objects and release files, and confirm a " +
-		"current instance backup; a clone does not contain issues, pull requests or comments.",
+		"current instance backup; a clone does not contain issues, pull requests or comments. " +
+		"The checks are a snapshot: changes others make before the deletion are not noticed.",
 	"edit_repository": "Only the options you pass change. Changing `default_branch` only changes which branch new pull requests target.",
 	"get_action_job_logs": "Requires Forgejo v16.0.1 or newer; older servers return 404. " +
 		"`job_id` comes from `list_action_run_jobs` or from a failing check reported by `get_ci_status`.",

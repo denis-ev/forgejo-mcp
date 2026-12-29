@@ -33,7 +33,7 @@ type CreateRepositoryParams struct {
 // validate mirrors Forgejo's own rules so that a bad request is refused
 // before anything is sent.
 func (p CreateRepositoryParams) validate() error {
-	if err := validateSegment("name", p.Name); err != nil {
+	if err := tools.ValidateName("name", p.Name); err != nil {
 		return err
 	}
 	if len(p.Name) > 100 {
@@ -48,7 +48,7 @@ func (p CreateRepositoryParams) validate() error {
 		}
 	}
 	if p.Owner != "" {
-		if err := validateSegment("owner", p.Owner); err != nil {
+		if err := tools.ValidateName("owner", p.Owner); err != nil {
 			return err
 		}
 	}

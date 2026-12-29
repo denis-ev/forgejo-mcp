@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
@@ -23,37 +22,25 @@ import (
 // in a 200 having done nothing, so every write here first resolves the
 // repository and afterwards requires the exact success status.
 
-var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// validateSegment checks a user, organization or repository name before it is
-// put in a URL path. Names made only of dots matter most: a proxy may
-// normalize ".../collaborators/.." to the repository itself, which would turn
-// the removal of a collaborator into the deletion of the repository.
-func validateSegment(field, value string) error {
-	if value == "" {
-		return fmt.Errorf("%s is required", field)
-	}
-	if !segmentPattern.MatchString(value) || strings.Trim(value, ".") == "" {
-		return fmt.Errorf("%s %q is not a valid name; use letters, digits, '.', '_' and '-'", field, value)
-	}
-	return nil
-}
-
 func validateRepoRef(owner, repo string) error {
-	if err := validateSegment("owner", owner); err != nil {
+	if err := tools.ValidateName("owner", owner); err != nil {
 		return err
 	}
-	return validateSegment("repo", repo)
+	return tools.ValidateName("repo", repo)
 }
 
 // repoAdminError builds an actionable error for a failed call. err may be nil
 // when the SDK accepted a status the caller did not expect, and resp may be
 // nil when no response arrived. write marks calls that change something: for
-// them a missing response or a 5xx leaves the outcome unknown.
+// them a missing response or a 5xx leaves the outcome unknown. Server messages
+// in err are already redacted and bounded by the client's transport.
 func repoAdminError(action string, resp *forgejo.Response, err error, write bool) error {
 	status := statusOf(resp)
 	if err == nil {
 		err = fmt.Errorf("unexpected HTTP status %d", status)
+	}
+	if errors.Is(err, tools.ErrRequestRefused) {
+		return fmt.Errorf("failed to %s: %w", action, err)
 	}
 	var hint string
 	switch {

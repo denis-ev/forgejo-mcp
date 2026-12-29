@@ -59,7 +59,7 @@ Example:
 		if singleMode {
 			c, err := tools.NewClient(base, token, "", nil)
 			if err != nil {
-				fmt.Printf("Error creating SDK client: %v\n", err)
+				fmt.Printf("Error creating SDK client: %s\n", tools.Redact(err.Error(), token))
 				os.Exit(1)
 			}
 			cl = c
@@ -108,7 +108,7 @@ Example:
 		fmt.Printf("Starting %s mode MCP server on %s\n", mode, addr)
 		err := http.ListenAndServe(addr, mux)
 		if err != nil {
-			fmt.Printf("Server exited with error: %v\n", err)
+			fmt.Printf("Server exited with error: %s\n", tools.Redact(err.Error(), token))
 			os.Exit(1)
 		}
 	},

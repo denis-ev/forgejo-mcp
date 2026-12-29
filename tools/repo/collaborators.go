@@ -145,7 +145,7 @@ func (GetCollaboratorPermissionImpl) Definition() *mcp.Tool {
 // or "no such repository".
 func (impl GetCollaboratorPermissionImpl) Handler() mcp.ToolHandlerFor[CollaboratorParams, any] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, args CollaboratorParams) (*mcp.CallToolResult, any, error) {
-		if err := validateSegment("collaborator", args.Collaborator); err != nil {
+		if err := tools.ValidateName("collaborator", args.Collaborator); err != nil {
 			return nil, nil, err
 		}
 		if _, err := resolveRepo(impl.Client, args.Owner, args.Repo); err != nil {
@@ -201,6 +201,7 @@ func (AddCollaboratorImpl) Definition() *mcp.Tool {
 		Name:  "add_collaborator",
 		Title: "Add Collaborator",
 		Description: "Give a user access to a repository, or change the access of an existing collaborator. " +
+			"The collaborator setting is always sent, even if the user already has that access through a team. " +
 			"permission has no default; prefer read or write, because admin can change settings, collaborators and branch protection. " + adminNote,
 		// Lowering an existing collaborator's access is possible, but nothing
 		// is deleted.
@@ -225,7 +226,7 @@ func (impl AddCollaboratorImpl) Handler() mcp.ToolHandlerFor[AddCollaboratorPara
 			return nil, nil, fmt.Errorf("permission must be read, write or admin")
 		}
 		user := args.Collaborator
-		if err := validateSegment("collaborator", user); err != nil {
+		if err := tools.ValidateName("collaborator", user); err != nil {
 			return nil, nil, err
 		}
 		r, err := resolveRepo(impl.Client, args.Owner, args.Repo)
@@ -248,10 +249,9 @@ func (impl AddCollaboratorImpl) Handler() mcp.ToolHandlerFor[AddCollaboratorPara
 		if err != nil {
 			return nil, nil, fmt.Errorf("nothing was changed: %w", err)
 		}
-		if was && before == want {
-			return textResult(fmt.Sprintf("%s is already a collaborator of %s with effective access %s; nothing was changed.", user, r.FullName, before)), nil, nil
-		}
-
+		// Always send the request, even when the effective access already
+		// matches: it may come from a team, and Forgejo has no endpoint that
+		// returns the collaborator setting itself. Repeating it is harmless.
 		resp, err := impl.Client.AddCollaborator(args.Owner, args.Repo, user, forgejo.AddCollaboratorOption{Permission: &want})
 		if err := requireStatus(fmt.Sprintf("give %s %s access to %s", user, want, r.FullName), resp, err, http.StatusNoContent); err != nil {
 			return nil, nil, err
@@ -275,13 +275,15 @@ func (impl AddCollaboratorImpl) Handler() mcp.ToolHandlerFor[AddCollaboratorPara
 
 		var b strings.Builder
 		if was {
-			fmt.Fprintf(&b, "Changed the access of collaborator %s on %s.\n", user, r.FullName)
+			fmt.Fprintf(&b, "Set the access of existing collaborator %s on %s.\n", user, r.FullName)
 		} else {
 			fmt.Fprintf(&b, "Added %s as a collaborator of %s.\n", user, r.FullName)
 		}
-		fmt.Fprintf(&b, "- Collaborator setting: %s\n- Effective access before: %s\n- Effective access now: %s", want, before, after)
+		fmt.Fprintf(&b, "- Collaborator setting: %s, accepted by Forgejo (its API cannot read this setting back)\n", want)
+		fmt.Fprintf(&b, "- Direct collaborator: yes, verified\n- Effective access, from any source: %s before, %s now", before, after)
 		if accessRank(after) > accessRank(want) {
-			b.WriteString("\n\nThe effective access is higher than the setting; it comes from a team, ownership or site admin rights.")
+			b.WriteString("\n\nThe effective access is higher than the setting; it comes from a team, ownership or site admin rights. " +
+				"If that source goes away, the setting applies.")
 		}
 		return textResult(b.String()), nil, nil
 	}
@@ -316,7 +318,7 @@ func (RemoveCollaboratorImpl) Definition() *mcp.Tool {
 func (impl RemoveCollaboratorImpl) Handler() mcp.ToolHandlerFor[CollaboratorParams, any] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, args CollaboratorParams) (*mcp.CallToolResult, any, error) {
 		user := args.Collaborator
-		if err := validateSegment("collaborator", user); err != nil {
+		if err := tools.ValidateName("collaborator", user); err != nil {
 			return nil, nil, err
 		}
 		r, err := resolveRepo(impl.Client, args.Owner, args.Repo)

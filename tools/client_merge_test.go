@@ -56,7 +56,7 @@ func TestSendSimpleRequestNoContent(t *testing.T) {
 	defer server.Close()
 	cl, _ := NewClient(server.URL, "tok", "16.0.1+gitea-1.22.0", server.Client())
 	var out map[string]any
-	if err := cl.sendSimpleRequest("DELETE", "/api/v1/x", nil, &out); err != nil {
+	if err := cl.sendSimpleRequest("DELETE", "/api/v1/repos/o/r/x", nil, &out); err != nil {
 		t.Errorf("204 must not be a decode error, got %v", err)
 	}
 }

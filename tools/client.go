@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 	"github.com/raohwork/forgejo-mcp/types"
@@ -80,6 +81,9 @@ func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
 	if cl == nil {
 		cl = http.DefaultClient
 	}
+	// Every request, including those of the SDK, passes the guard.
+	cl = guardClient(cl)
+	base = strings.TrimRight(base, "/")
 	opts := make([]forgejo.ClientOption, 0, 4)
 	opts = append(
 		opts,

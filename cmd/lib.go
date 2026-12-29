@@ -7,8 +7,6 @@
 package cmd
 
 import (
-	"os"
-
 	"github.com/raohwork/forgejo-mcp/tools"
 	"github.com/raohwork/forgejo-mcp/tools/action"
 	"github.com/raohwork/forgejo-mcp/tools/help"
@@ -23,14 +21,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-// destructiveEnabled reports whether the operator allowed the tools that
-// destroy a whole repository. Only the exact value 1 counts. It is read from
-// the environment directly, not through viper, so that neither a command line
-// flag nor a config file can switch it on.
-func destructiveEnabled() bool {
-	return os.Getenv("FORGEJOMCP_ENABLE_DESTRUCTIVE") == "1"
-}
 
 func registerCommands(s *mcp.Server, cl *tools.Client) {
 	// Help tool. Registered first so it is the first thing a client sees in
@@ -122,8 +112,8 @@ func registerCommands(s *mcp.Server, cl *tools.Client) {
 	tools.Register(s, &repo.RemoveCollaboratorImpl{Client: cl})
 	// Off by default: unless the operator enables it, the tool is neither
 	// listed nor callable.
-	if destructiveEnabled() {
-		tools.Register(s, &repo.DeleteRepositoryImpl{Client: cl, Enabled: true})
+	if tools.DestructiveEnabled() {
+		tools.Register(s, &repo.DeleteRepositoryImpl{Client: cl})
 	}
 	tools.Register(s, &repo.GetFileContentsImpl{Client: cl})
 	tools.Register(s, &repo.CreateFileImpl{Client: cl})
@@ -175,7 +165,8 @@ func createServer(cl *tools.Client) *mcp.Server {
 	})
 	// Enrich schema validation errors so a rejected field name also reports
 	// the accepted ones. Must be added before any request is served.
-	server.AddReceivingMiddleware(tools.ValidationErrorMiddleware())
+	// Redaction comes first and so sees the final text of every error.
+	server.AddReceivingMiddleware(tools.RedactErrorsMiddleware(cl), tools.ValidationErrorMiddleware())
 
 	registerCommands(server, cl)
 

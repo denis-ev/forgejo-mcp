@@ -20,14 +20,34 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   exists. ([#21](https://github.com/denis-ev/forgejo-mcp/issues/21))
 - **Collaborator tools** — `list_collaborators`, `get_collaborator_permission`,
   `add_collaborator` and `remove_collaborator`. The permission is always
-  explicit (Forgejo would otherwise grant write), changes are verified
-  afterwards, and a renamed repository is an error instead of a silent no-op.
+  explicit (Forgejo would otherwise grant write), the direct grant is made even
+  if a team already gives the same access, membership is verified afterwards, and a renamed repository is an error instead of a silent no-op.
   ([#22](https://github.com/denis-ev/forgejo-mcp/issues/22))
 - **`delete_repository`** tool, **off by default** — neither listed nor callable
   unless the server process runs with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`. When
   enabled it is a dry run unless `dry_run` is `false`, needs the exact full name
   as confirmation, refuses repositories with open issues or pull requests by
   default, and logs every attempt to stderr.
+
+### Changed
+
+- Owner and repository names are validated before every hand-written API call;
+  only letters, digits, `.`, `_` and `-` are accepted. Wiki page names may no
+  longer contain `.`, `..` or empty path parts, backslashes or control
+  characters; `?`, `#` and `%` in a page name now work.
+- An error page that is not a Forgejo error message is no longer quoted.
+
+### Security
+
+- **A crafted repository name could delete a whole repository.** In
+  `delete_wiki_page`, `delete_issue_attachment`, `remove_issue_dependency` and
+  `remove_issue_blocking`, a name such as `repo?` cut the URL off after the
+  repository, so Forgejo received `DELETE /repos/{owner}/{repo}`. Present up to
+  and including v0.12.0. Names are now validated, and every outgoing request is
+  checked again, redirects included: no tool can delete a repository,
+  organization or account unless repository deletion is enabled.
+- Credentials echoed by the server or contained in URLs are removed from tool
+  errors and logs.
 
 ## [0.12.0] - 2026-12-25
 

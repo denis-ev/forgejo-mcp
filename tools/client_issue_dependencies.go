@@ -7,8 +7,6 @@
 package tools
 
 import (
-	"fmt"
-
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 
 	"github.com/raohwork/forgejo-mcp/types"
@@ -19,10 +17,13 @@ import (
 // This means the dependency issue must be closed before the current issue can be closed.
 // POST /repos/{owner}/{repo}/issues/{index}/dependencies
 func (c *Client) MyAddIssueDependency(owner, repo string, index int64, dependency types.MyIssueMeta) (*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/dependencies", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/dependencies", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var result forgejo.Issue
-	err := c.sendSimpleRequest("POST", endpoint, dependency, &result)
+	err = c.sendSimpleRequest("POST", endpoint, dependency, &result)
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +35,13 @@ func (c *Client) MyAddIssueDependency(owner, repo string, index int64, dependenc
 // Returns issues that must be closed before the current issue can be closed.
 // GET /repos/{owner}/{repo}/issues/{index}/dependencies
 func (c *Client) MyListIssueDependencies(owner, repo string, index int64) ([]*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/dependencies", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/dependencies", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var result []*forgejo.Issue
-	err := c.sendSimpleRequest("GET", endpoint, nil, &result)
+	err = c.sendSimpleRequest("GET", endpoint, nil, &result)
 	if err != nil {
 		return nil, err
 	}
@@ -49,10 +53,13 @@ func (c *Client) MyListIssueDependencies(owner, repo string, index int64) ([]*fo
 // Removes the relationship where the current issue depends on another issue.
 // DELETE /repos/{owner}/{repo}/issues/{index}/dependencies
 func (c *Client) MyRemoveIssueDependency(owner, repo string, index int64, dependency types.MyIssueMeta) (*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/dependencies", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/dependencies", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var result forgejo.Issue
-	err := c.sendSimpleRequest("DELETE", endpoint, dependency, &result)
+	err = c.sendSimpleRequest("DELETE", endpoint, dependency, &result)
 	if err != nil {
 		return nil, err
 	}
@@ -64,10 +71,13 @@ func (c *Client) MyRemoveIssueDependency(owner, repo string, index int64, depend
 // Returns issues that cannot be closed until the current issue is closed.
 // GET /repos/{owner}/{repo}/issues/{index}/blocks
 func (c *Client) MyListIssueBlocking(owner, repo string, index int64) ([]*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/blocks", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/blocks", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var issues []*forgejo.Issue
-	err := c.sendSimpleRequest("GET", endpoint, nil, &issues)
+	err = c.sendSimpleRequest("GET", endpoint, nil, &issues)
 	return issues, err
 }
 
@@ -76,10 +86,13 @@ func (c *Client) MyListIssueBlocking(owner, repo string, index int64) ([]*forgej
 // This means the current issue must be closed before the blocked issue can be closed.
 // POST /repos/{owner}/{repo}/issues/{index}/blocks
 func (c *Client) MyAddIssueBlocking(owner, repo string, index int64, blocked types.MyIssueMeta) (*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/blocks", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/blocks", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var issue *forgejo.Issue
-	err := c.sendSimpleRequest("POST", endpoint, blocked, &issue)
+	err = c.sendSimpleRequest("POST", endpoint, blocked, &issue)
 	return issue, err
 }
 
@@ -87,9 +100,12 @@ func (c *Client) MyAddIssueBlocking(owner, repo string, index int64, blocked typ
 // Removes the relationship where the current issue blocks another issue.
 // DELETE /repos/{owner}/{repo}/issues/{index}/blocks
 func (c *Client) MyRemoveIssueBlocking(owner, repo string, index int64, blocked types.MyIssueMeta) (*forgejo.Issue, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/issues/%d/blocks", owner, repo, index)
+	endpoint, err := repoEndpoint(owner, repo, "/issues/%d/blocks", index)
+	if err != nil {
+		return nil, err
+	}
 
 	var issue *forgejo.Issue
-	err := c.sendSimpleRequest("DELETE", endpoint, blocked, &issue)
+	err = c.sendSimpleRequest("DELETE", endpoint, blocked, &issue)
 	return issue, err
 }

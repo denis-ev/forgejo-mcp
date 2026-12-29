@@ -233,6 +233,36 @@ func editDistance(a, b string) int {
 	return prev[len(br)]
 }
 
+// RedactErrorsMiddleware removes credentials from every tool error before it
+// reaches the caller. Error responses are already sanitized by the transport;
+// this also covers network errors, which quote the URL, and anything a handler
+// adds. Successful results are left alone, since they carry repository content.
+func RedactErrorsMiddleware(cl *Client) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if err != nil {
+				// Keep the original, whose type can carry a protocol code,
+				// unless there is something to remove.
+				if clean := cl.Redact(err.Error()); clean != err.Error() {
+					err = fmt.Errorf("%s", clean)
+				}
+				return res, err
+			}
+			if result, ok := res.(*mcp.CallToolResult); ok && result.IsError {
+				for i, c := range result.Content {
+					if text, ok := c.(*mcp.TextContent); ok {
+						clean := *text
+						clean.Text = cl.Redact(text.Text)
+						result.Content[i] = &clean
+					}
+				}
+			}
+			return res, nil
+		}
+	}
+}
+
 // ValidationErrorMiddleware returns MCP receiving middleware that enriches
 // schema validation failures for tools/call.
 //

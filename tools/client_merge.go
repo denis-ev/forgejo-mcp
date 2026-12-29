@@ -6,6 +6,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -58,8 +59,11 @@ type MergeResult struct {
 // directly and classifies every documented response.
 // POST /repos/{owner}/{repo}/pulls/{index}/merge
 func (c *Client) MyMergePullRequest(owner, repo string, index int64, body MergePullRequestBody) (*MergeResult, error) {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/pulls/%d/merge", url.PathEscape(owner), url.PathEscape(repo), index)
-	status, data, err := c.sendStatusRequest("POST", endpoint, body)
+	endpoint, err := repoEndpoint(owner, repo, "/pulls/%d/merge", index)
+	if err != nil {
+		return nil, err
+	}
+	status, data, err := c.sendStatusRequest(context.Background(), "POST", endpoint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -86,8 +90,11 @@ func (c *Client) MyMergePullRequest(owner, repo string, index int64, body MergeP
 // MyCancelAutoMerge cancels a scheduled auto-merge of a pull request.
 // DELETE /repos/{owner}/{repo}/pulls/{index}/merge
 func (c *Client) MyCancelAutoMerge(owner, repo string, index int64) error {
-	endpoint := fmt.Sprintf("/api/v1/repos/%s/%s/pulls/%d/merge", url.PathEscape(owner), url.PathEscape(repo), index)
-	_, err := c.sendRawRequest("DELETE", endpoint, nil)
+	endpoint, err := repoEndpoint(owner, repo, "/pulls/%d/merge", index)
+	if err != nil {
+		return err
+	}
+	_, err = c.sendRawRequest("DELETE", endpoint, nil)
 	return err
 }
 
@@ -101,7 +108,7 @@ func isPostMergeBranchError(msg string) bool {
 // sendStatusRequest sends a JSON request and returns the status code and raw
 // body without treating 4xx/5xx as an error, for endpoints whose status code
 // carries the result.
-func (c *Client) sendStatusRequest(method, endpoint string, paramObj any) (int, []byte, error) {
+func (c *Client) sendStatusRequest(ctx context.Context, method, endpoint string, paramObj any) (int, []byte, error) {
 	u, err := url.Parse(c.base + endpoint)
 	if err != nil {
 		return 0, nil, fmt.Errorf("invalid URL: %w", err)
@@ -116,7 +123,7 @@ func (c *Client) sendStatusRequest(method, endpoint string, paramObj any) (int, 
 		body = bytes.NewReader(jsonData)
 	}
 
-	req, err := http.NewRequest(method, u.String(), body)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to create request: %w", err)
 	}

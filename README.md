@@ -53,8 +53,10 @@ Then this tool is made for you!
 
 ### Deploy Keys
 - List, read, add and delete a repository's SSH deploy keys (`list_deploy_keys`, `get_deploy_key`, `add_deploy_key`, `delete_deploy_key`). All four need repository admin rights. Keys are read-only unless `read_only` is explicitly `false`, only public keys are accepted (a private key is rejected), and key text is never echoed back
+
+### Repository Creation & Collaborators
 - Create repositories in your own account or an organization (`create_repository`). Private unless `private` is explicitly `false`
-- List, check, add and remove collaborators (`list_collaborators`, `get_collaborator_permission`, `add_collaborator`, `remove_collaborator`). `add_collaborator` always needs an explicit `read`, `write` or `admin`
+- List, check, add and remove collaborators (`list_collaborators`, `get_collaborator_permission`, `add_collaborator`, `remove_collaborator`). `add_collaborator` always needs an explicit `read`, `write` or `admin`, and always sets the direct grant, even if the user already has that access through a team
 - Delete a repository (`delete_repository`): **off by default**, see [Security Recommendations](#%EF%B8%8F-security-recommendations)
 
 ### Branch Protection & Repository Settings
@@ -239,7 +241,8 @@ If connecting to a server in single-user mode, you can omit the `headers` field.
 2. **Limit token permissions**: Only grant necessary permission scopes
 3. **Rotate tokens regularly**: Update access tokens periodically
 4. **Hide write tools you do not need**: this server has no read-only mode, so use your MCP client's tool allow/deny list (for example to hide `add_deploy_key` and `delete_deploy_key` from an agent). That limits what agents see; it is not a security boundary, which is the permissions of the token
-5. **Leave repository deletion off**: `delete_repository` is not served unless the server process has `FORGEJOMCP_ENABLE_DESTRUCTIVE=1` in its environment (exactly `1`; there is no flag or config file setting). In HTTP mode this applies to every user of the server. Even when enabled, a call is a dry run unless `dry_run` is `false`, needs the exact full name in `confirm_name`, and is logged to stderr. Forgejo cannot restore a deleted repository
+5. **Leave repository deletion off**: `delete_repository` is not served unless the server process has `FORGEJOMCP_ENABLE_DESTRUCTIVE=1` in its environment (exactly `1`; there is no flag or config file setting). In HTTP mode this applies to every user of the server. Even when enabled, a call is a dry run unless `dry_run` is `false`, needs the exact full name in `confirm_name`, and is logged to stderr. Forgejo cannot restore a deleted repository. Its checks are a snapshot: changes others make between the checks and the deletion are not noticed
+6. **What the server refuses to send**: whatever the arguments, no tool can delete a whole repository, organization or account while deletion is off. Names are validated before they become part of a URL, and every outgoing request is checked again, including redirects. Credentials are removed from error messages and logs; unreadable error pages are withheld. This limits this server only, not other programs that hold the token
 
 ## 📋 Usage Examples
 
