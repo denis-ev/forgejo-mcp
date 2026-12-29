@@ -123,6 +123,10 @@ tools/
     └── list.go         # repository listing and search
 ```
 
+#### Requests and errors
+- Every request is bound to one method and path (`tools/guard.go`). To use another SDK call, add a method to `tools/client_sdk.go`; for a custom endpoint, build the path with `repoEndpoint`
+- Errors never quote the backend (`tools/api_error.go`). To show another Forgejo explanation, add its fixed text to `knownMessages`
+
 #### Design Principles
 - **Logical grouping**: Related tools grouped in sub-packages
 - **Single responsibility**: Each file handles closely related operations

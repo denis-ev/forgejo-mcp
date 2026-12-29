@@ -282,8 +282,8 @@ func (impl AddCollaboratorImpl) Handler() mcp.ToolHandlerFor[AddCollaboratorPara
 		fmt.Fprintf(&b, "- Collaborator setting: %s, accepted by Forgejo (its API cannot read this setting back)\n", want)
 		fmt.Fprintf(&b, "- Direct collaborator: yes, verified\n- Effective access, from any source: %s before, %s now", before, after)
 		if accessRank(after) > accessRank(want) {
-			b.WriteString("\n\nThe effective access is higher than the setting; it comes from a team, ownership or site admin rights. " +
-				"If that source goes away, the setting applies.")
+			b.WriteString("\n\nThe effective access is higher than the setting. It may come from another grant, such as a team, " +
+				"ownership or site admin rights; the API does not say which.")
 		}
 		return textResult(b.String()), nil, nil
 	}
@@ -353,7 +353,7 @@ func (impl RemoveCollaboratorImpl) Handler() mcp.ToolHandlerFor[CollaboratorPara
 		case access == forgejo.AccessModeNone:
 			out += "- Remaining access: none"
 		default:
-			out += fmt.Sprintf("- Remaining access: %s, through a team, public visibility, ownership or site admin rights", access)
+			out += fmt.Sprintf("- Remaining access: %s; it may come from a team, public visibility, ownership or site admin rights", access)
 		}
 		return textResult(out), nil, nil
 	}

@@ -20,14 +20,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   exists. ([#21](https://github.com/denis-ev/forgejo-mcp/issues/21))
 - **Collaborator tools** — `list_collaborators`, `get_collaborator_permission`,
   `add_collaborator` and `remove_collaborator`. The permission is always
-  explicit (Forgejo would otherwise grant write), the direct grant is made even
-  if a team already gives the same access, membership is verified afterwards, and a renamed repository is an error instead of a silent no-op.
+  explicit (Forgejo would otherwise grant write). The tool sends the direct
+  setting even if a team already gives the same access; Forgejo's API cannot
+  report that setting, so the result shows that it was accepted, the verified
+  membership and the effective access. A renamed repository is an error instead
+  of a silent no-op.
   ([#22](https://github.com/denis-ev/forgejo-mcp/issues/22))
 - **`delete_repository`** tool, **off by default** — neither listed nor callable
   unless the server process runs with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`. When
   enabled it is a dry run unless `dry_run` is `false`, needs the exact full name
-  as confirmation, refuses repositories with open issues or pull requests by
-  default, and logs every attempt to stderr.
+  as confirmation and refuses repositories with open issues or pull requests by
+  default. Dry runs and deletion requests are logged to stderr; calls rejected
+  before that point are not.
 
 ### Changed
 
@@ -35,19 +39,30 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   only letters, digits, `.`, `_` and `-` are accepted. Wiki page names may no
   longer contain `.`, `..` or empty path parts, backslashes or control
   characters; `?`, `#` and `%` in a page name now work.
-- An error page that is not a Forgejo error message is no longer quoted.
+- Errors no longer quote the server. They consist of the HTTP status and, where
+  Forgejo's explanation is a known one, our copy of its text; anything else is
+  reported as withheld. Connection errors no longer contain the server address.
+- Redirects are no longer followed for anything but reads, and for reads only
+  within the API of the configured server. `--server` must be the final address:
+  if it redirects, for example from http to https, calls now fail.
+- `--server` must be an http or https URL, and the server's version must be
+  readable at startup.
 
 ### Security
 
-- **A crafted repository name could delete a whole repository.** In
+- **Unintended deletion of a repository.** Up to and including v0.12.0,
   `delete_wiki_page`, `delete_issue_attachment`, `remove_issue_dependency` and
-  `remove_issue_blocking`, a name such as `repo?` cut the URL off after the
-  repository, so Forgejo received `DELETE /repos/{owner}/{repo}`. Present up to
-  and including v0.12.0. Names are now validated, and every outgoing request is
-  checked again, redirects included: no tool can delete a repository,
-  organization or account unless repository deletion is enabled.
-- Credentials echoed by the server or contained in URLs are removed from tool
-  errors and logs.
+  `remove_issue_blocking` did not validate their arguments sufficiently and
+  could delete the whole repository instead of the selected item, if the token
+  is allowed to. **Mitigation:** hide these four tools with your MCP client's
+  tool filter until you have upgraded.
+- Every request is now bound to the method and path of the selected operation on
+  the configured server, and refused otherwise. No tool can delete an
+  organization or account. Deleting a repository is only possible with
+  `delete_repository`, if the operator has enabled it. Tools that delete
+  something inside a repository are available as before.
+- As a second line of defence, text that looks like a credential is removed from
+  tool errors and logs on a best effort basis.
 
 ## [0.12.0] - 2026-12-25
 

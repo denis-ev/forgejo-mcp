@@ -287,9 +287,10 @@ func TestCreateRepositoryErrors(t *testing.T) {
 		f.override = failOn("POST", "/user/repos", c.status, "server says so")
 		_, err := call(t, CreateRepositoryImpl{Client: f.client(t)}.Handler(), CreateRepositoryParams{Name: "x"})
 		wantErr(t, err, c.want)
-		if c.status >= 400 {
-			wantErr(t, err, "server says so")
+		if strings.Contains(err.Error(), "server says so") {
+			t.Errorf("an unknown message was passed on: %v", err)
 		}
+
 	}
 
 	t.Run("unknown organization", func(t *testing.T) {
@@ -381,7 +382,7 @@ func TestGetCollaboratorPermission(t *testing.T) {
 
 	f.override = failOn("GET", "/permission", 500, "boom")
 	_, err = call(t, h, CollaboratorParams{Owner: "o", Repo: "r", Collaborator: "agent"})
-	wantErr(t, err, "boom")
+	wantErr(t, err, "HTTP 500")
 	f.wantNoWrites(t)
 }
 
@@ -688,7 +689,7 @@ func TestDeleteRepositoryNeverReportsFalseSuccess(t *testing.T) {
 				return true
 			}
 			return false
-		}, "not the expected success status"},
+		}, "redirect"},
 		"still there": {func(r keyReq, w http.ResponseWriter) bool {
 			if r.method == "DELETE" {
 				w.WriteHeader(204)
@@ -721,6 +722,16 @@ func TestDeleteRepositoryNeverReportsFalseSuccess(t *testing.T) {
 		var log bytes.Buffer
 		_, err := call(t, deleter(f.client(t), &log), reallyDelete)
 		wantErr(t, err, "UNCONFIRMED")
+	})
+	t.Run("missing or invalid ID", func(t *testing.T) {
+		for _, id := range []any{nil, 0, -1} {
+			f := newFakeForge(t)
+			f.repo["id"] = id
+			var log bytes.Buffer
+			_, err := call(t, deleter(f.client(t), &log), reallyDelete)
+			wantErr(t, err, "did not report the ID", "nothing was deleted")
+			f.wantNoWrites(t)
+		}
 	})
 	t.Run("missing counts", func(t *testing.T) {
 		for _, field := range []string{"open_issues_count", "open_pr_counter"} {
@@ -757,6 +768,17 @@ func TestMovedRepositoryGetsNoWrite(t *testing.T) {
 	_, err = call(t, deleter(cl, &log), reallyDelete)
 	wantErr(t, err, "o/renamed", "nothing was deleted")
 	f.wantNoWrites(t)
+}
+
+// A name from the server is only repeated in an error if it is a name.
+func TestInvalidReportedNameIsNotRepeated(t *testing.T) {
+	f := newFakeForge(t)
+	f.repo["full_name"] = "token s3cr3t"
+	_, err := call(t, RemoveCollaboratorImpl{Client: f.client(t)}.Handler(), CollaboratorParams{Owner: "o", Repo: "r", Collaborator: "agent"})
+	wantErr(t, err, "invalid name", "nothing was changed")
+	if strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("repeated: %v", err)
+	}
 }
 
 func TestRepoAdminToolsOnClosedServer(t *testing.T) {

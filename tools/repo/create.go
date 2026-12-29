@@ -106,8 +106,8 @@ func (impl CreateRepositoryImpl) Handler() mcp.ToolHandlerFor[CreateRepositoryPa
 		if err != nil {
 			return nil, nil, repoAdminError("look up the token's own account (nothing was created)", resp, err, false)
 		}
-		if me.UserName == "" {
-			return nil, nil, fmt.Errorf("the server did not report the token's own account; nothing was created")
+		if tools.ValidateName("login", me.UserName) != nil {
+			return nil, nil, fmt.Errorf("the server did not report a valid name for the token's own account; nothing was created")
 		}
 
 		private := args.Private == nil || *args.Private
@@ -150,14 +150,14 @@ func (impl CreateRepositoryImpl) Handler() mcp.ToolHandlerFor[CreateRepositoryPa
 		}
 		var diffs []string
 		if !strings.EqualFold(r.FullName, want) {
-			diffs = append(diffs, fmt.Sprintf("its name is %q instead of %q", r.FullName, want))
+			diffs = append(diffs, fmt.Sprintf("its name is %s instead of %s", reportedName(r), want))
 		}
 		if r.Private != private {
 			diffs = append(diffs, fmt.Sprintf("it has private=%t instead of %t", r.Private, private))
 		}
 		if len(diffs) > 0 {
 			return nil, nil, fmt.Errorf("the repository WAS CREATED as %s, but %s; correct it with edit_repository or in the web UI",
-				r.FullName, strings.Join(diffs, " and "))
+				reportedName(r), strings.Join(diffs, " and "))
 		}
 
 		var b strings.Builder

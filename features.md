@@ -201,7 +201,7 @@ Labels available for a specific repository
   - SDK: `DeleteCollaborator(user, repo, collaborator string) (*Response, error)`
 - **Delete a repository** (off by default, only served with `FORGEJOMCP_ENABLE_DESTRUCTIVE=1`)
   - `DELETE /repos/{owner}/{repo}`
-  - SDK: `DeleteRepo(owner, repo string) (*Response, error)`
+  - Custom: guarded client method `DeleteRepository`; the SDK's `DeleteRepo` is refused by the transport
 
 ### Forgejo Actions (CI/CD) 🟡
 

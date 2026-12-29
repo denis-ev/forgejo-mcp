@@ -11,27 +11,7 @@ import (
 	"testing"
 )
 
-func TestAPIErrorMessage(t *testing.T) {
-	cases := map[string]string{
-		``:                                   "",
-		`{}`:                                 "",
-		`null`:                               "",
-		`{"message":"m","url":"u"}`:          "m",
-		`{"message":"m","errors":["e","m"]}`: "m: e",
-		`plain text body`:                    "plain text body",
-	}
-	for in, want := range cases {
-		if got := apiErrorMessage([]byte(in)); got != want {
-			t.Errorf("apiErrorMessage(%q) = %q, want %q", in, got, want)
-		}
-	}
-	long := strings.Repeat("x", 600)
-	if got := apiErrorMessage([]byte(long)); len(got) > 510 || !strings.HasSuffix(got, "…") {
-		t.Errorf("long body should be capped, got %d bytes", len(got))
-	}
-}
-
-func TestSendSimpleRequestIncludesForgejoMessage(t *testing.T) {
+func TestSendSimpleRequestIncludesKnownForgejoMessage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		w.Write([]byte(`{"message":"branch protection already exist","url":"x"}`))
@@ -44,7 +24,7 @@ func TestSendSimpleRequestIncludesForgejoMessage(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if !strings.Contains(err.Error(), "HTTP 422") || !strings.Contains(err.Error(), "branch protection already exist") {
+	if !strings.Contains(err.Error(), "HTTP 422") || !strings.Contains(err.Error(), "Branch protection already exist") {
 		t.Errorf("error should carry status and Forgejo's message, got %q", err)
 	}
 }

@@ -5,12 +5,9 @@
 package tools
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,18 +15,36 @@ import (
 	"strings"
 )
 
-// This file confines what the server can send to Forgejo. Tool arguments end
-// up in URL paths, so a crafted owner, repository or page name could otherwise
-// turn a harmless call into a different one; the worst case is a DELETE that
-// reaches the repository itself.
+// This file confines what the server can send to Forgejo.
 //
-// There are two layers. repoEndpoint validates names before a path is built,
-// because a '?' or '#' can no longer be recognized afterwards. guardTransport
-// then checks every request that leaves the process, including those the SDK
-// builds and those caused by redirects.
+//  1. repoEndpoint validates names before they become part of a path.
+//  2. authorize records in the request context which method and path the
+//     selected operation is for.
+//  3. guardTransport compares every request that leaves the process with that
+//     record, whoever built it: this package, the SDK or a redirect. Without a
+//     record nothing is sent.
+//  4. Redirects of anything but a read are not followed at all, and reads only
+//     within the API of the configured server.
 
 // ErrRequestRefused marks a request that was stopped here and never sent.
 var ErrRequestRefused = errors.New("request refused by forgejo-mcp, nothing was sent")
+
+// ErrRedirectRefused marks a redirect that was not followed. The server did
+// get the original request, but answered it with the redirect only.
+var ErrRedirectRefused = errors.New("the server answered with a redirect, which was not followed")
+
+// refusal carries one of the errors above with a fixed reason.
+type refusal struct {
+	kind   error
+	reason string
+}
+
+func (r *refusal) Error() string { return r.kind.Error() + ": " + r.reason }
+func (r *refusal) Unwrap() error { return r.kind }
+
+func refusedRedirect(reason string) error { return &refusal{ErrRedirectRefused, reason} }
+
+const redirectAdvice = "check whether the repository was renamed, and that --server is the final address of the server"
 
 const apiPrefix = "/api/v1/"
 
@@ -104,89 +119,168 @@ func checkPathText(text string, allowEmpty bool) error {
 	return nil
 }
 
+// authorization is the one request an operation may send. A read may add a
+// query and may be sent repeatedly for further pages.
+type authorization struct {
+	method string
+	// path is the escaped path below the base of the server, "/api/v1/...".
+	path string
+}
+
+type authorizationKey struct{}
+
+// authorize returns a context that permits one method on one endpoint.
+func authorize(ctx context.Context, method, endpoint string) (context.Context, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || !strings.HasPrefix(endpoint, apiPrefix) {
+		return nil, &refusal{ErrRequestRefused, "invalid API path"}
+	}
+	return context.WithValue(ctx, authorizationKey{}, authorization{method: method, path: u.EscapedPath()}), nil
+}
+
 // repoDeletionKey is the context key under which DeleteRepository announces
 // the one repository path it is about to delete.
 type repoDeletionKey struct{}
 
+func isRead(method string) bool { return method == http.MethodGet || method == http.MethodHead }
+
+// guardTransport checks every request and withholds every error response
+// before the SDK or this package can quote it.
+type guardTransport struct {
+	next http.RoundTripper
+	// base is the configured address of the server.
+	base *url.URL
+}
+
 // checkRequest decides whether a request may be sent.
-func checkRequest(req *http.Request) error {
-	escaped := req.URL.EscapedPath()
-	i := strings.Index(escaped, apiPrefix)
-	if i < 0 {
-		// Not an API route, for example a redirected download.
-		if req.Method == http.MethodDelete {
-			return fmt.Errorf("DELETE outside the API")
-		}
-		return nil
-	}
-	path := escaped[i+len(apiPrefix):]
-
-	// Reading the root directory of a repository ends in "contents/".
-	if err := checkPathText(path, req.Method == http.MethodGet); err != nil {
-		return err
-	}
-	segments := strings.Split(path, "/")
-	isRepoRoute := segments[0] == "repos" && len(segments) >= 3
-	if isRepoRoute {
-		for i, field := range []string{"owner", "repo"} {
-			name, err := url.PathUnescape(segments[i+1])
-			if err != nil {
-				return fmt.Errorf("invalid %s", field)
-			}
-			if err := ValidateName(field, name); err != nil {
-				return err
-			}
-		}
+func (g guardTransport) checkRequest(req *http.Request) error {
+	refuse := func(reason string) error { return &refusal{ErrRequestRefused, reason} }
+	// net/http sets Response only on requests caused by a redirect.
+	redirected := req.Response != nil
+	if redirected {
+		refuse = func(string) error { return refusedRedirect(redirectAdvice) }
 	}
 
-	if req.Method != http.MethodDelete {
+	if req.URL.Scheme != g.base.Scheme || req.URL.Host != g.base.Host || (req.Host != "" && req.Host != g.base.Host) {
+		return refuse("it is not for the configured server")
+	}
+	path, ok := strings.CutPrefix(req.URL.EscapedPath(), strings.TrimRight(g.base.EscapedPath(), "/"))
+	if !ok || !strings.HasPrefix(path, apiPrefix) {
+		return refuse("it is not for the API of the configured server")
+	}
+	for _, h := range []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"} {
+		if req.Header.Get(h) != "" {
+			return refuse("it overrides the HTTP method")
+		}
+	}
+	if req.URL.Query().Has("_method") {
+		return refuse("it overrides the HTTP method")
+	}
+
+	auth, ok := req.Context().Value(authorizationKey{}).(authorization)
+	if !ok {
+		return refuse("no operation has authorized it")
+	}
+	if req.Method != auth.method {
+		return refuse("its method is not the one of the selected operation")
+	}
+	// A redirected read may end elsewhere in the API: that is how Forgejo
+	// answers for a renamed repository.
+	if path != auth.path && !(redirected && isRead(req.Method)) {
+		return refuse("its path is not the one of the selected operation")
+	}
+	if redirected && !isRead(req.Method) {
+		return refuse("")
+	}
+
+	if err := checkAPIPath(path[len(apiPrefix):], isRead(req.Method)); err != nil {
+		return refuse(err.Error())
+	}
+	if isRead(req.Method) {
 		return nil
 	}
 	if req.URL.RawQuery != "" || req.URL.Fragment != "" {
-		return fmt.Errorf("DELETE with a query or fragment")
+		return refuse("only reads may have a query")
 	}
-	// Every tool deletes something inside a repository. Whole repositories,
-	// organizations and accounts are out of reach.
-	if !isRepoRoute {
-		return fmt.Errorf("DELETE outside a repository")
+	if req.Method == http.MethodDelete {
+		return g.checkDelete(req, path[len(apiPrefix):], refuse)
 	}
-	if len(segments) == 3 {
-		announced, _ := req.Context().Value(repoDeletionKey{}).(string)
-		if !DestructiveEnabled() || announced != path {
-			return fmt.Errorf("deleting a whole repository is not allowed")
+	return nil
+}
+
+// checkAPIPath applies the rules for all paths and those for repositories.
+func checkAPIPath(path string, read bool) error {
+	// Reading the root directory of a repository ends in "contents/".
+	if err := checkPathText(path, read); err != nil {
+		return err
+	}
+	segments := strings.Split(path, "/")
+	if segments[0] != "repos" || len(segments) < 3 {
+		return nil
+	}
+	for i, field := range []string{"owner", "repo"} {
+		name, err := url.PathUnescape(segments[i+1])
+		if err != nil {
+			return fmt.Errorf("invalid %s", field)
+		}
+		if err := ValidateName(field, name); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// guardTransport applies checkRequest to every request, and sanitizes every
-// error response before the SDK or this package can quote it.
-type guardTransport struct{ next http.RoundTripper }
+// checkDelete lets through what lies inside a repository. Organizations and
+// accounts are always out of reach, whole repositories unless DeleteRepository
+// announced this one and the operator allows it.
+func (g guardTransport) checkDelete(req *http.Request, path string, refuse func(string) error) error {
+	segments := strings.Split(path, "/")
+	if segments[0] != "repos" || len(segments) < 3 {
+		return refuse("it deletes something outside a repository")
+	}
+	if len(segments) == 3 {
+		announced, _ := req.Context().Value(repoDeletionKey{}).(string)
+		if !DestructiveEnabled() || announced != path {
+			return refuse("deleting a whole repository is not allowed")
+		}
+	}
+	return nil
+}
 
 func (g guardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := checkRequest(req); err != nil {
+	if err := g.checkRequest(req); err != nil {
 		if req.Body != nil {
 			req.Body.Close()
 		}
-		return nil, fmt.Errorf("%w: %w", ErrRequestRefused, err)
+		return nil, err
 	}
 	resp, err := g.next.RoundTrip(req)
-	if err != nil {
-		return resp, err
+	if err == nil && resp.StatusCode >= 300 {
+		withholdBody(resp)
 	}
-	if resp.StatusCode >= 400 {
-		sanitizeErrorBody(resp, tokenOf(req))
+	return resp, err
+}
+
+// checkRedirect is the redirect policy. The transport would refuse the same
+// redirects; this stops them before a new request exists.
+func checkRedirect(_ *http.Request, via []*http.Request) error {
+	if !isRead(via[0].Method) {
+		return refusedRedirect(redirectAdvice)
 	}
-	return resp, nil
+	if len(via) >= 5 {
+		return refusedRedirect("too many redirects")
+	}
+	return nil
 }
 
 // guardClient returns a copy of cl whose requests all pass the guard.
-func guardClient(cl *http.Client) *http.Client {
+func guardClient(cl *http.Client, base *url.URL) *http.Client {
 	guarded := *cl
 	if guarded.Transport == nil {
 		guarded.Transport = http.DefaultTransport
 	}
-	guarded.Transport = guardTransport{next: guarded.Transport}
+	guarded.Transport = guardTransport{next: guarded.Transport, base: base}
+	guarded.CheckRedirect = checkRedirect
 	return &guarded
 }
 
@@ -199,9 +293,9 @@ func (c *Client) DeleteRepository(ctx context.Context, owner, repo string) (int,
 		return 0, err
 	}
 	ctx = context.WithValue(ctx, repoDeletionKey{}, strings.TrimPrefix(endpoint, apiPrefix))
-	status, data, err := c.sendStatusRequest(ctx, http.MethodDelete, endpoint, nil)
-	if err == nil && status >= 400 {
-		err = &httpStatusError{code: status, status: http.StatusText(status), message: apiErrorMessage(data)}
+	status, apiErr, err := c.sendStatusRequest(ctx, http.MethodDelete, endpoint, nil)
+	if err == nil && apiErr != nil {
+		err = apiErr
 	}
 	return status, err
 }
@@ -228,13 +322,7 @@ func (c *Client) RepoOpenItems(owner, repo string) (issues, pulls int, err error
 
 // ---- redaction ----
 
-const (
-	redacted = "[redacted]"
-	// maxErrorText bounds what is passed on from one error response.
-	maxErrorText = 1000
-	// minTokenLen keeps a very short token from mangling ordinary words.
-	minTokenLen = 8
-)
+const redacted = "[redacted]"
 
 var redactions = []struct {
 	re   *regexp.Regexp
@@ -253,12 +341,21 @@ var redactions = []struct {
 	{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|glpat-[\w-]{16,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)`), redacted},
 }
 
-// Redact removes credentials from text that is shown to a caller or logged.
-// tokens are known secrets, removed wherever they appear. Bare hexadecimal
-// strings are otherwise kept, since commit hashes look like Forgejo tokens.
+// Redact removes what looks like a credential from text that is shown to a
+// caller or logged. This is defence in depth on a best effort basis: patterns
+// cannot find every credential. What keeps backend text out of errors is
+// api_error.go.
+//
+// tokens are known secrets. Very short ones are only removed as whole words.
+// Bare hexadecimal strings are otherwise kept, since commit hashes look like
+// Forgejo tokens.
 func Redact(s string, tokens ...string) string {
 	for _, t := range tokens {
-		if len(t) < minTokenLen {
+		if t == "" {
+			continue
+		}
+		if len(t) < 8 {
+			s = regexp.MustCompile(`(^|\W)`+regexp.QuoteMeta(t)+`(\W|$)`).ReplaceAllString(s, "${1}"+redacted+"${2}")
 			continue
 		}
 		s = strings.ReplaceAll(s, t, redacted)
@@ -279,52 +376,4 @@ func (c *Client) Redact(s string) string {
 		return Redact(s)
 	}
 	return Redact(s, c.token)
-}
-
-// tokenOf returns the credential of a request, without its scheme.
-func tokenOf(req *http.Request) string {
-	auth := req.Header.Get("Authorization")
-	if _, token, ok := strings.Cut(auth, " "); ok {
-		return token
-	}
-	return auth
-}
-
-// sanitizeErrorBody replaces the body of an error response with Forgejo's own
-// message, redacted and bounded. Everything else is dropped: the SDK quotes a
-// body it cannot parse in full, whatever a proxy or backend put there.
-func sanitizeErrorBody(resp *http.Response, token string) {
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	resp.Body.Close()
-
-	clean := func(s string) string {
-		s = Redact(s, token) // before cutting, or half a secret could remain
-		if r := []rune(s); len(r) > maxErrorText {
-			s = string(r[:maxErrorText]) + "…"
-		}
-		return s
-	}
-	out := map[string]any{}
-	if len(bytes.TrimSpace(data)) > 0 {
-		var fields map[string]any
-		if json.Unmarshal(data, &fields) != nil {
-			out["message"] = fmt.Sprintf("HTTP %d without a readable error message (body withheld)", resp.StatusCode)
-		}
-		if m, ok := fields["message"].(string); ok {
-			out["message"] = clean(m)
-		}
-		if list, ok := fields["errors"].([]any); ok {
-			errs := []string{}
-			for _, e := range list {
-				if s, ok := e.(string); ok && len(errs) < 10 {
-					errs = append(errs, clean(s))
-				}
-			}
-			out["errors"] = errs
-		}
-		data, _ = json.Marshal(out)
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(data))
-	resp.ContentLength = int64(len(data))
-	resp.Header.Del("Content-Length")
 }

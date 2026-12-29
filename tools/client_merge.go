@@ -5,13 +5,9 @@
 package tools
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -47,7 +43,7 @@ type MergeResult struct {
 	Outcome MergeOutcome
 	// Status is the HTTP status code Forgejo answered with.
 	Status int
-	// Reason is Forgejo's own explanation for a rejection or a kept branch.
+	// Reason is a known explanation for a rejection or a kept branch.
 	Reason string
 }
 
@@ -63,11 +59,16 @@ func (c *Client) MyMergePullRequest(owner, repo string, index int64, body MergeP
 	if err != nil {
 		return nil, err
 	}
-	status, data, err := c.sendStatusRequest(context.Background(), "POST", endpoint, body)
+	status, apiErr, err := c.sendStatusRequest(c.ctx, "POST", endpoint, body)
 	if err != nil {
 		return nil, err
 	}
-	reason := apiErrorMessage(data)
+	reason := ""
+	if apiErr != nil {
+		if reason = apiErr.Reason; reason == "" && apiErr.Withheld {
+			reason = "the server's explanation is not a known Forgejo message and was withheld"
+		}
+	}
 	switch {
 	case status == http.StatusOK:
 		return &MergeResult{Outcome: MergeOutcomeMerged, Status: status}, nil
@@ -105,79 +106,17 @@ func isPostMergeBranchError(msg string) bool {
 	return strings.Contains(m, "head branch")
 }
 
-// sendStatusRequest sends a JSON request and returns the status code and raw
-// body without treating 4xx/5xx as an error, for endpoints whose status code
-// carries the result.
-func (c *Client) sendStatusRequest(ctx context.Context, method, endpoint string, paramObj any) (int, []byte, error) {
-	u, err := url.Parse(c.base + endpoint)
+// sendStatusRequest sends a JSON request and returns the status code without
+// treating it as an error, for endpoints whose status code carries the result.
+// The second result explains a status of 300 or more and is nil otherwise.
+func (c *Client) sendStatusRequest(ctx context.Context, method, endpoint string, paramObj any) (int, *APIError, error) {
+	resp, err := c.sendJSON(ctx, method, endpoint, paramObj)
 	if err != nil {
-		return 0, nil, fmt.Errorf("invalid URL: %w", err)
-	}
-
-	var body io.Reader
-	if paramObj != nil {
-		jsonData, err := json.Marshal(paramObj)
-		if err != nil {
-			return 0, nil, fmt.Errorf("failed to marshal request: %w", err)
-		}
-		body = bytes.NewReader(jsonData)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
-	if err != nil {
-		return 0, nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if paramObj != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
-	}
-
-	resp, err := c.cl.Do(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("request failed: %w", err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("failed to read response: %w", err)
+	if resp.StatusCode >= 300 {
+		return resp.StatusCode, newAPIError(resp), nil
 	}
-	return resp.StatusCode, data, nil
-}
-
-// apiErrorMessage extracts a human-readable message from a Forgejo error
-// body. Forgejo answers {"message": "...", "errors": [...]} for most errors;
-// anything else is returned trimmed and capped.
-func apiErrorMessage(data []byte) string {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 {
-		return ""
-	}
-	var apiErr struct {
-		Message string   `json:"message"`
-		Errors  []string `json:"errors"`
-	}
-	if err := json.Unmarshal(data, &apiErr); err == nil && (apiErr.Message != "" || len(apiErr.Errors) > 0) {
-		parts := []string{}
-		if apiErr.Message != "" {
-			parts = append(parts, apiErr.Message)
-		}
-		for _, e := range apiErr.Errors {
-			if e != "" && e != apiErr.Message {
-				parts = append(parts, e)
-			}
-		}
-		return strings.Join(parts, ": ")
-	}
-	s := string(data)
-	if s == "{}" || s == "null" {
-		return ""
-	}
-	if len(s) > 500 {
-		s = s[:500] + "…"
-	}
-	return s
+	return resp.StatusCode, nil, nil
 }

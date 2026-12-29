@@ -64,7 +64,12 @@ Example:
 			}
 			cl = c
 		} else {
-			cl, _ = tools.NewClient(base, "", "9", nil)
+			c, err := tools.NewClient(base, "", "9", nil)
+			if err != nil {
+				fmt.Printf("Error creating SDK client: %s\n", err)
+				os.Exit(1)
+			}
+			cl = c
 		}
 
 		getServer := func(q *http.Request) *mcp.Server {

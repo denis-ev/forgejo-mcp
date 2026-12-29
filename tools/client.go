@@ -8,6 +8,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,51 +18,23 @@ import (
 	"net/url"
 	"strings"
 
-	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
 	"github.com/raohwork/forgejo-mcp/types"
 )
 
 var UserAgent = "Forgejo-MCP/" + types.VERSION
 
-// httpStatusError wraps an HTTP error response so callers can inspect the
-// status code (e.g. to detect 404 and retry with a different URL form)
-// without resorting to string matching on the error message.
-type httpStatusError struct {
-	code   int
-	status string
-	// message is Forgejo's own explanation from the error body, if any.
-	message string
-}
-
-func (e *httpStatusError) Error() string {
-	if e.message != "" {
-		return fmt.Sprintf("HTTP %d: %s: %s", e.code, e.status, e.message)
-	}
-	return fmt.Sprintf("HTTP %d: %s", e.code, e.status)
-}
-
-// newHTTPStatusError builds an httpStatusError from a failed response,
-// reading (a bounded prefix of) its body for Forgejo's error message.
-func newHTTPStatusError(resp *http.Response) *httpStatusError {
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	return &httpStatusError{code: resp.StatusCode, status: resp.Status, message: apiErrorMessage(data)}
-}
-
-// isNotFoundErr reports whether err represents an HTTP 404 response returned
-// by sendSimpleRequest/sendUploadRequest.
-func isNotFoundErr(err error) bool {
-	var hsErr *httpStatusError
-	return errors.As(err, &hsErr) && hsErr.code == http.StatusNotFound
-}
-
 // Client wraps the Forgejo SDK client with additional functionality for
 // unsupported API endpoints. It provides methods for JSON requests and
 // multipart file uploads with manual authentication.
+//
+// The SDK client itself is not exposed: client_sdk.go has a method for every
+// SDK call in use, which confines the request and replaces its errors.
 type Client struct {
-	*forgejo.Client
-	cl    *http.Client
-	base  string
-	token string
+	ctx     context.Context
+	cl      *http.Client
+	base    string
+	token   string
+	version string
 }
 
 // NewClient creates a new Client instance with extended functionality beyond
@@ -81,30 +54,91 @@ func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
 	if cl == nil {
 		cl = http.DefaultClient
 	}
-	// Every request, including those of the SDK, passes the guard.
-	cl = guardClient(cl)
 	base = strings.TrimRight(base, "/")
-	opts := make([]forgejo.ClientOption, 0, 4)
-	opts = append(
-		opts,
-		forgejo.SetHTTPClient(cl),
-		forgejo.SetToken(token),
-		forgejo.SetUserAgent(UserAgent),
-	)
-	if version != "" {
-		opts = append(opts, forgejo.SetForgejoVersion(version))
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		// The address may contain a password, so it is not repeated.
+		return nil, errors.New("the server address must be a URL such as https://git.example.com")
 	}
-	sdk, err := forgejo.NewClient(base, opts...)
+	c := &Client{
+		ctx: context.Background(),
+		// Every request, including those of the SDK, passes the guard.
+		cl:      guardClient(cl, u),
+		base:    base,
+		token:   token,
+		version: version,
+	}
+	if c.version == "" {
+		var v struct {
+			Version string `json:"version"`
+		}
+		if err := c.sendSimpleRequest(http.MethodGet, apiPrefix+"version", nil, &v); err != nil {
+			return nil, fmt.Errorf("could not read the version of the server: %w", err)
+		}
+		if c.version = v.Version; c.version == "" {
+			return nil, errors.New("the server did not report its version")
+		}
+	}
+	// Let the SDK check the version once, with an operation that sends nothing.
+	if _, err := c.sdkFor(http.MethodGet, apiPrefix+"version"); err != nil {
+		return nil, errors.New("the version of the server is not supported or not recognizable")
+	}
+	return c, nil
+}
+
+// newRequest builds a request for an API endpoint and authorizes exactly that.
+func (c *Client) newRequest(ctx context.Context, method, endpoint string, body io.Reader) (*http.Request, error) {
+	ctx, err := authorize(ctx, method, endpoint)
 	if err != nil {
 		return nil, err
 	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+endpoint, body)
+	if err != nil {
+		return nil, safeError(nil, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", UserAgent)
+	if c.token != "" {
+		req.Header.Set("Authorization", "token "+c.token)
+	}
+	return req, nil
+}
 
-	return &Client{
-		Client: sdk,
-		cl:     cl,
-		base:   base,
-		token:  token,
-	}, nil
+// sendJSON sends a request with param as its JSON body, if it is not nil. The
+// caller closes the body of the response, whose status can be anything.
+func (c *Client) sendJSON(ctx context.Context, method, endpoint string, param any) (*http.Response, error) {
+	var body io.Reader
+	if param != nil {
+		data, err := json.Marshal(param)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal request: %w", err)
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := c.newRequest(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	if param != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.cl.Do(req)
+	if err != nil {
+		return nil, safeError(nil, err)
+	}
+	return resp, nil
+}
+
+// decodeResponse handles the response of a call that returns JSON or nothing.
+func decodeResponse(resp *http.Response, out any) error {
+	if resp.StatusCode >= 300 {
+		return newAPIError(resp)
+	}
+	// Some endpoints answer 204 No Content on success.
+	if resp.StatusCode == http.StatusNoContent || out == nil {
+		return nil
+	}
+	return safeError(resp, json.NewDecoder(resp.Body).Decode(out))
 }
 
 // sendSimpleRequest handles pure JSON API requests
@@ -113,110 +147,28 @@ func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
 // paramObj: request parameter object (JSON serialized), can be nil for GET/DELETE
 // respObj: response data receiver object (JSON deserialized)
 func (c *Client) sendSimpleRequest(method, endpoint string, paramObj, respObj any) error {
-	// Build complete URL
-	u, err := url.Parse(c.base + endpoint)
+	resp, err := c.sendJSON(c.ctx, method, endpoint, paramObj)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
-	}
-
-	// Prepare request body
-	var body io.Reader
-	if paramObj != nil {
-		jsonData, err := json.Marshal(paramObj)
-		if err != nil {
-			return fmt.Errorf("failed to marshal request: %w", err)
-		}
-		body = bytes.NewReader(jsonData)
-	}
-
-	// Create HTTP request
-	req, err := http.NewRequest(method, u.String(), body)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	// Set headers
-	req.Header.Set("Accept", "application/json")
-	if paramObj != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	// Set authentication header manually
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
-	}
-
-	// Send request
-	resp, err := c.cl.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
-
-	// Check HTTP status
-	if resp.StatusCode >= 400 {
-		return newHTTPStatusError(resp)
-	}
-
-	// Some endpoints answer 204 No Content on success.
-	if resp.StatusCode == http.StatusNoContent || respObj == nil {
-		return nil
-	}
-
-	// Parse JSON response
-	if err := json.NewDecoder(resp.Body).Decode(respObj); err != nil {
-		return fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	return nil
+	return decodeResponse(resp, respObj)
 }
 
 // sendRawRequest performs a JSON GET/DELETE/POST request but returns the raw
 // response body instead of decoding it as JSON. This is needed for endpoints
 // that return plaintext (e.g. Actions job logs) rather than a JSON payload.
 func (c *Client) sendRawRequest(method, endpoint string, paramObj any) ([]byte, error) {
-	u, err := url.Parse(c.base + endpoint)
+	resp, err := c.sendJSON(c.ctx, method, endpoint, paramObj)
 	if err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
-	}
-
-	var body io.Reader
-	if paramObj != nil {
-		jsonData, err := json.Marshal(paramObj)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request: %w", err)
-		}
-		body = bytes.NewReader(jsonData)
-	}
-
-	req, err := http.NewRequest(method, u.String(), body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	if paramObj != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
-	}
-
-	resp, err := c.cl.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
-
+	if resp.StatusCode >= 300 {
+		return nil, newAPIError(resp)
+	}
 	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return nil, &httpStatusError{code: resp.StatusCode, status: resp.Status, message: apiErrorMessage(data)}
-	}
-
-	return data, nil
+	return data, safeError(resp, err)
 }
 
 // sendUploadRequest handles file upload requests (multipart/form-data)
@@ -226,12 +178,6 @@ func (c *Client) sendRawRequest(method, endpoint string, paramObj any) ([]byte, 
 // extraFields: additional form fields
 // respObj: response data receiver object (JSON deserialized)
 func (c *Client) sendUploadRequest(endpoint, filename string, file io.Reader, extraFields map[string]string, respObj any) error {
-	// Build complete URL
-	u, err := url.Parse(c.base + endpoint)
-	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
-	}
-
 	// Create multipart form data
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
@@ -257,37 +203,15 @@ func (c *Client) sendUploadRequest(endpoint, filename string, file io.Reader, ex
 		return fmt.Errorf("failed to close multipart writer: %w", err)
 	}
 
-	// Create HTTP request
-	req, err := http.NewRequest("POST", u.String(), &buf)
+	req, err := c.newRequest(c.ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return err
 	}
-
-	// Set headers
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-
-	// Set authentication header manually
-	if c.token != "" {
-		req.Header.Set("Authorization", "token "+c.token)
-	}
-
-	// Send request
 	resp, err := c.cl.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return safeError(nil, err)
 	}
 	defer resp.Body.Close()
-
-	// Check HTTP status
-	if resp.StatusCode >= 400 {
-		return newHTTPStatusError(resp)
-	}
-
-	// Parse JSON response
-	if err := json.NewDecoder(resp.Body).Decode(respObj); err != nil {
-		return fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	return nil
+	return decodeResponse(resp, respObj)
 }

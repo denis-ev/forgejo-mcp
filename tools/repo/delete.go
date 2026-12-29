@@ -98,6 +98,10 @@ func (impl DeleteRepositoryImpl) Handler() mcp.ToolHandlerFor[DeleteRepositoryPa
 			return nil, nil, fmt.Errorf("confirm_name must be %q, including case; nothing was deleted", r.FullName)
 		}
 
+		if r.ID < 1 {
+			return nil, nil, fmt.Errorf("the server did not report the ID of %s, which is needed to check the deletion; nothing was deleted", r.FullName)
+		}
+
 		dryRun := args.DryRun == nil || *args.DryRun
 		logf := func(result string) {
 			w := impl.Log
@@ -149,14 +153,14 @@ func (impl DeleteRepositoryImpl) Handler() mcp.ToolHandlerFor[DeleteRepositoryPa
 			}
 			return nil, nil, repoAdminError("delete repository "+r.FullName, resp, err, true)
 		}
-		// Only a 404 for the ID proves the deletion; the name alone could also
-		// be free because of a rename.
+		// Look for the ID; the name alone could also be free because of a
+		// rename. A 404 shows that this token can no longer see the repository.
 		if _, resp, _ = impl.Client.GetRepoByID(r.ID); statusOf(resp) != http.StatusNotFound {
 			logf(fmt.Sprintf("unconfirmed: read-back HTTP %d", statusOf(resp)))
 			return nil, nil, fmt.Errorf("Forgejo accepted the deletion of %s, but it is UNCONFIRMED: reading ID %d back returned HTTP %d instead of 404",
 				r.FullName, r.ID, statusOf(resp))
 		}
 		logf("deleted")
-		return textResult(fmt.Sprintf("Deleted repository %s (ID %d). This cannot be undone.", r.FullName, r.ID)), nil, nil
+		return textResult(fmt.Sprintf("Deleted repository %s: Forgejo accepted the deletion, and ID %d is no longer visible to this token. This cannot be undone.", r.FullName, r.ID)), nil, nil
 	}
 }
