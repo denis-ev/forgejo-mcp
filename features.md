@@ -6,6 +6,8 @@
 - 🟡 **Custom**: Custom HTTP request implementation (reusing SDK authentication)
 - 🔴 **Mixed**: Some features using SDK, some requiring custom implementation
 
+**Supported servers:** Gitea < 1.12 is not supported; Forgejo only recommended. Some tools need a newer Gitea, for example 1.14 for reading pull requests.
+
 ### Label Features
 
 Labels available for a specific repository

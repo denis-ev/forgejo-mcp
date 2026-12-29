@@ -35,18 +35,29 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ### Changed
 
+**Behaviour changes:**
+
 - Owner and repository names are validated before every hand-written API call;
   only letters, digits, `.`, `_` and `-` are accepted. Wiki page names may no
   longer contain `.`, `..` or empty path parts, backslashes or control
   characters; `?`, `#` and `%` in a page name now work.
-- Errors no longer quote the server. They consist of the HTTP status and, where
-  Forgejo's explanation is a known one, our copy of its text; anything else is
-  reported as withheld. Connection errors no longer contain the server address.
+- **Gitea < 1.12 is not supported; Forgejo only recommended.** There, writing a
+  file without a `branch` now fails with a clear error; pass the branch or
+  upgrade. Some other tools need a newer Gitea, for example 1.14 for reading
+  pull requests, and otherwise fail with "server too old". Forgejo is not
+  affected.
+- Errors no longer quote the server's explanation of a failed request. They
+  consist of the HTTP status and, where Forgejo's explanation is a known one, our
+  copy of its text; anything else is reported as withheld. Errors can still name
+  repositories the server reported, after checking that they are valid names.
+  Connection errors no longer contain the server address.
 - Redirects are no longer followed for anything but reads, and for reads only
-  within the API of the configured server. `--server` must be the final address:
+  within the API of the configured server, where they may lead to another path
+  (as for a renamed repository). `--server` must be the final address:
   if it redirects, for example from http to https, calls now fail.
-- `--server` must be an http or https URL, and the server's version must be
-  readable at startup.
+- `--server` must be an http or https URL. The server's version must be readable
+  when a client is set up: at startup with a fixed token, otherwise with the first
+  requests of a user.
 
 ### Security
 
@@ -56,8 +67,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   could delete the whole repository instead of the selected item, if the token
   is allowed to. **Mitigation:** hide these four tools with your MCP client's
   tool filter until you have upgraded.
-- Every request is now bound to the method and path of the selected operation on
-  the configured server, and refused otherwise. No tool can delete an
+- Every write, and the initial request of every read, is now bound to the method
+  and path of the selected operation on the configured server, and refused
+  otherwise. No tool can delete an
   organization or account. Deleting a repository is only possible with
   `delete_repository`, if the operator has enabled it. Tools that delete
   something inside a repository are available as before.

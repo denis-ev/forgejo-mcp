@@ -303,7 +303,10 @@ const versionGates = "## Version-gated tools\n\n" +
 	"- `get_action_job_logs` — needs the Actions job logs endpoint (verified on v16.0.1+); older servers return **404**\n" +
 	"- `list_action_runs`, `get_action_run`, `list_action_run_jobs` — need the modern Actions runs API (Forgejo v16+)\n" +
 	"- `get_ci_status` — degrades gracefully: without the runs API it still reports commit statuses\n\n" +
-	"A 404 from these tools means the server is too old, not that the run or job is missing.\n\n"
+	"Gitea older than 1.12 is not supported; Forgejo is recommended. On such a server `create_file`, `update_file` and " +
+	"`delete_file` need an explicit `branch`. Some other tools need a newer Gitea, for example 1.14 for reading pull requests, and " +
+	"otherwise fail with \"server too old\".\n\n" +
+	"A 404 from the Actions tools above means the server is too old, not that the run or job is missing.\n\n"
 
 // knownGaps names the operations this server does not implement, so an agent
 // stops looking instead of guessing at tool names.

@@ -5,12 +5,14 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2"
+	"github.com/hashicorp/go-version"
 )
 
 // This file is the only way from a tool to the Forgejo SDK. Every method names
@@ -50,6 +52,36 @@ func (c *Client) sdkFor(method, endpoint string) (*forgejo.Client, error) {
 	)
 }
 
+// The SDK works around bugs of old Gitea versions with additional requests,
+// which the guard refuses because the operation is not authorized to send them.
+// Those versions are not supported; these errors say so instead of reporting
+// the refusal. They compare versions exactly as the SDK does.
+var (
+	// minFileWriteVersion: without a branch, the SDK looks up the default
+	// branch before it writes a file.
+	minFileWriteVersion = version.Must(version.NewVersion("1.12.0"))
+	// minPullReadVersion: the SDK may look up the head commit of a pull
+	// request.
+	minPullReadVersion = version.Must(version.NewVersion("1.14.0"))
+
+	// ErrBranchRequired is returned before anything is sent.
+	ErrBranchRequired = errors.New("server too old: pass an explicit branch or upgrade (Gitea older than 1.12 is not supported)")
+	// ErrServerTooOld is returned instead of the refusal of such a request, and
+	// when the SDK itself finds the server too old.
+	ErrServerTooOld = errors.New("server too old for this operation: it needs Forgejo or a newer Gitea")
+)
+
+func (c *Client) olderThan(v *version.Version) bool { return !c.parsed.GreaterThanOrEqual(v) }
+
+// requireBranch guards file writes; see minFileWriteVersion. err is the error
+// of the preceding step and takes precedence.
+func (c *Client) requireBranch(branch string, err error) error {
+	if err == nil && branch == "" && c.olderThan(minFileWriteVersion) {
+		return ErrBranchRequired
+	}
+	return err
+}
+
 func sdkGet[T any](c *Client, method, endpoint string, err error, call func(*forgejo.Client) (T, *forgejo.Response, error)) (T, *forgejo.Response, error) {
 	var none T
 	if err != nil {
@@ -60,6 +92,9 @@ func sdkGet[T any](c *Client, method, endpoint string, err error, call func(*for
 		return none, nil, safeError(nil, err)
 	}
 	out, resp, err := call(sdk)
+	if errors.Is(err, ErrRequestRefused) && c.olderThan(minPullReadVersion) {
+		return none, resp, ErrServerTooOld
+	}
 	if err != nil {
 		return none, resp, safeError(httpResponse(resp), err)
 	}
@@ -117,7 +152,7 @@ func (c *Client) CreateDeployKey(user, repo string, opt forgejo.CreateKeyOption)
 // CreateFile is the SDK's CreateFile, confined to its endpoint.
 func (c *Client) CreateFile(owner, repo, filepath string, opt forgejo.CreateFileOptions) (*forgejo.FileResponse, *forgejo.Response, error) {
 	endpoint, err := repoEndpoint(owner, repo, "/contents/%s", segs(filepath))
-	return sdkGet(c, http.MethodPost, endpoint, err, func(s *forgejo.Client) (*forgejo.FileResponse, *forgejo.Response, error) {
+	return sdkGet(c, http.MethodPost, endpoint, c.requireBranch(opt.BranchName, err), func(s *forgejo.Client) (*forgejo.FileResponse, *forgejo.Response, error) {
 		return s.CreateFile(owner, repo, filepath, opt)
 	})
 }
@@ -229,7 +264,7 @@ func (c *Client) DeleteDeployKey(owner, repo string, keyID int64) (*forgejo.Resp
 // DeleteFile is the SDK's DeleteFile, confined to its endpoint.
 func (c *Client) DeleteFile(owner, repo, filepath string, opt forgejo.DeleteFileOptions) (*forgejo.Response, error) {
 	endpoint, err := repoEndpoint(owner, repo, "/contents/%s", segs(filepath))
-	return sdkDo(c, http.MethodDelete, endpoint, err, func(s *forgejo.Client) (*forgejo.Response, error) {
+	return sdkDo(c, http.MethodDelete, endpoint, c.requireBranch(opt.BranchName, err), func(s *forgejo.Client) (*forgejo.Response, error) {
 		return s.DeleteFile(owner, repo, filepath, opt)
 	})
 }
@@ -613,7 +648,7 @@ func (c *Client) SearchRepos(opt forgejo.SearchRepoOptions) ([]*forgejo.Reposito
 // UpdateFile is the SDK's UpdateFile, confined to its endpoint.
 func (c *Client) UpdateFile(owner, repo, filepath string, opt forgejo.UpdateFileOptions) (*forgejo.FileResponse, *forgejo.Response, error) {
 	endpoint, err := repoEndpoint(owner, repo, "/contents/%s", segs(filepath))
-	return sdkGet(c, http.MethodPut, endpoint, err, func(s *forgejo.Client) (*forgejo.FileResponse, *forgejo.Response, error) {
+	return sdkGet(c, http.MethodPut, endpoint, c.requireBranch(opt.BranchName, err), func(s *forgejo.Client) (*forgejo.FileResponse, *forgejo.Response, error) {
 		return s.UpdateFile(owner, repo, filepath, opt)
 	})
 }

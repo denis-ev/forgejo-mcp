@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/hashicorp/go-version"
 	"github.com/raohwork/forgejo-mcp/types"
 )
 
@@ -35,6 +36,8 @@ type Client struct {
 	base    string
 	token   string
 	version string
+	// parsed is version in comparable form.
+	parsed *version.Version
 }
 
 // NewClient creates a new Client instance with extended functionality beyond
@@ -45,12 +48,12 @@ type Client struct {
 // Parameters:
 //   - base: Forgejo server base URL (e.g., "https://git.example.com")
 //   - token: API access token for authentication
-//   - version: Forgejo version string to skip version check, empty to auto-detect
+//   - serverVersion: Forgejo version string to skip version check, empty to auto-detect
 //   - cl: HTTP client to use, nil for http.DefaultClient
 //
 // The client uses manual token authentication for custom endpoints while
 // preserving full SDK functionality for supported operations.
-func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
+func NewClient(base, token, serverVersion string, cl *http.Client) (*Client, error) {
 	if cl == nil {
 		cl = http.DefaultClient
 	}
@@ -66,7 +69,7 @@ func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
 		cl:      guardClient(cl, u),
 		base:    base,
 		token:   token,
-		version: version,
+		version: serverVersion,
 	}
 	if c.version == "" {
 		var v struct {
@@ -81,6 +84,9 @@ func NewClient(base, token, version string, cl *http.Client) (*Client, error) {
 	}
 	// Let the SDK check the version once, with an operation that sends nothing.
 	if _, err := c.sdkFor(http.MethodGet, apiPrefix+"version"); err != nil {
+		return nil, errors.New("the version of the server is not supported or not recognizable")
+	}
+	if c.parsed, err = version.NewVersion(c.version); err != nil {
 		return nil, errors.New("the version of the server is not supported or not recognizable")
 	}
 	return c, nil

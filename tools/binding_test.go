@@ -518,3 +518,115 @@ func TestKnownMessagesAreReachable(t *testing.T) {
 		}
 	}
 }
+
+func clientForVersion(t *testing.T, rec *recorder, version string) *Client {
+	t.Helper()
+	cl, err := NewClient(rec.URL, "tok", version, rec.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cl
+}
+
+// Below Gitea 1.12 the SDK would look up the default branch first, which the
+// guard refuses. The caller must be told what to do, and nothing may be sent.
+func TestFileWritesOnOldServers(t *testing.T) {
+	writes := map[string]func(*Client, forgejo.FileOptions) error{
+		"POST": func(c *Client, o forgejo.FileOptions) error {
+			_, _, err := c.CreateFile("o", "r", "a", forgejo.CreateFileOptions{FileOptions: o})
+			return err
+		},
+		"PUT": func(c *Client, o forgejo.FileOptions) error {
+			_, _, err := c.UpdateFile("o", "r", "a", forgejo.UpdateFileOptions{FileOptions: o, SHA: "x"})
+			return err
+		},
+		"DELETE": func(c *Client, o forgejo.FileOptions) error {
+			_, err := c.DeleteFile("o", "r", "a", forgejo.DeleteFileOptions{FileOptions: o, SHA: "x"})
+			return err
+		},
+	}
+	for method, write := range writes {
+		for _, c := range []struct {
+			version, branch string
+			want            error
+		}{
+			{"1.11.8", "", ErrBranchRequired}, {"1.12.0-rc1", "", ErrBranchRequired}, {"1.11.8", "main", nil},
+			{"1.12.0", "", nil}, {"17.0.3+gitea-1.22.0", "", nil},
+		} {
+			rec := newRecorder(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) })
+			err := write(clientForVersion(t, rec, c.version), forgejo.FileOptions{BranchName: c.branch})
+			if err != c.want {
+				t.Errorf("%s on %s with branch %q: %v, want %v", method, c.version, c.branch, err, c.want)
+			}
+			want := method + " /api/v1/repos/o/r/contents/a"
+			if got := strings.Join(rec.requests(), ", "); (c.want == nil && got != want) || (c.want != nil && got != "") {
+				t.Errorf("%s on %s with branch %q sent %q", method, c.version, c.branch, got)
+			}
+		}
+	}
+	if msg := ErrBranchRequired.Error(); !strings.HasPrefix(msg, "server too old: pass an explicit branch or upgrade") {
+		t.Errorf("message: %s", msg)
+	}
+}
+
+// The guard itself stays strict: the SDK's lookup is refused, not permitted.
+func TestDefaultBranchLookupIsStillRefused(t *testing.T) {
+	rec := newRecorder(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"default_branch":"main"}`)) })
+	sdk, err := clientForVersion(t, rec, "1.11.8").sdkFor("POST", "/api/v1/repos/o/r/contents/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sdk.CreateFile("o", "r", "a", forgejo.CreateFileOptions{}); !errors.Is(err, ErrRequestRefused) {
+		t.Errorf("got %v", err)
+	}
+	if got := rec.requests(); len(got) != 0 {
+		t.Errorf("sent %v", got)
+	}
+}
+
+// Below Gitea 1.14 the SDK resolves a missing head commit, and below 1.13 it
+// reads diffs elsewhere.
+func TestPullReadsOnOldServers(t *testing.T) {
+	const pull = `{"number":1,"head":{"ref":"refs/pull/1/head","sha":""},"base":{"repo":{"name":"r","owner":{"login":"o"}}}}`
+	reads := map[string]func(*Client) error{
+		"get": func(c *Client) error { _, _, err := c.GetPullRequest("o", "r", 1); return err },
+		"list": func(c *Client) error {
+			_, _, err := c.ListRepoPullRequests("o", "r", forgejo.ListPullRequestsOptions{})
+			return err
+		},
+		"diff": func(c *Client) error {
+			_, _, err := c.GetPullRequestDiff("o", "r", 1, forgejo.PullRequestDiffOptions{})
+			return err
+		},
+	}
+	for name, read := range reads {
+		for version, want := range map[string]error{"1.12.6": ErrServerTooOld, "1.14.0": nil, "17.0.3+gitea-1.22.0": nil} {
+			rec := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/pulls") {
+					w.Write([]byte("[" + pull + "]"))
+					return
+				}
+				w.Write([]byte(pull))
+			})
+			if err := read(clientForVersion(t, rec, version)); err != want {
+				t.Errorf("%s on %s: %v, want %v", name, version, err, want)
+			}
+			for _, r := range rec.requests() {
+				if !strings.HasPrefix(r, "GET /api/v1/repos/o/r/pulls") {
+					t.Errorf("%s on %s sent %s", name, version, r)
+				}
+			}
+		}
+	}
+	// The SDK's own version check gets the same message, without the address.
+	rec := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {})
+	if _, _, err := clientForVersion(t, rec, "1.12.6").CreateTag("o", "r", forgejo.CreateTagOption{TagName: "v1"}); err != ErrServerTooOld {
+		t.Errorf("tag: %v", err)
+	}
+	// On a current server a refusal is a bug here and stays visible as one.
+	_, _, err := sdkGet(clientForVersion(t, rec, "17.0.3"), "GET", "/api/v1/repos/o/r", nil,
+		func(s *forgejo.Client) (*forgejo.User, *forgejo.Response, error) { return s.GetMyUserInfo() })
+	if !errors.Is(err, ErrRequestRefused) {
+		t.Errorf("got %v", err)
+	}
+}

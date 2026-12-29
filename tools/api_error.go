@@ -227,6 +227,10 @@ func safeError(resp *http.Response, err error) error {
 	case urlErr != nil:
 		return errors.New("no response from the Forgejo server: connection failed")
 	}
+	// The SDK's own version check, made before anything is sent.
+	if m := err.Error(); strings.HasPrefix(m, "forgejo server at ") && strings.Contains(m, " is older than ") {
+		return ErrServerTooOld
+	}
 	if slices.Contains(sdkInputErrors, err.Error()) {
 		return errors.New(err.Error())
 	}
